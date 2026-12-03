@@ -1,0 +1,63 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Bella Vista Oasis Spa | Create Account</title>
+    <meta name="description" content="Create a Bella Vista Oasis Spa account to reserve an appointment." />
+    <link rel="canonical" href="register.html" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="assets/logo/logo.png" type="image/png" />
+    <script src="js/boot.js"></script>
+    <link rel="stylesheet" href="css/fonts.css?v=m7" />
+    <link rel="stylesheet" href="css/tokens.css?v=m11" />
+    <link rel="stylesheet" href="css/style.css?v=m19" />
+  </head>
+  <body data-page="register">
+    <main id="main">
+      <section class="auth split reg" data-auth>
+        <div class="aimg">
+          <div class="acap">
+            <span>Bella Vista Oasis Spa</span>
+            <p>Begin your journey to relaxation.</p>
+          </div>
+        </div>
+        <div class="apane">
+          <div class="acard">
+            <h1>Create Account</h1>
+            <p class="asub">An account is required to make a reservation.</p>
+            <form id="registerForm" novalidate>
+              <div class="f" data-f="fullName">
+                <label for="fullName">Full name</label>
+                <input id="fullName" name="fullName" autocomplete="name" placeholder="Enter full name here" required maxlength="100" />
+                <div class="err">Please enter your full name.</div>
+              </div>
+              <div class="f" data-f="email">
+                <label for="email">Gmail address</label>
+                <input id="email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="Enter email here" required />
+                <div class="err">Please enter a valid Gmail address.</div>
+              </div>
+              <div data-pw="password" data-label="Password" data-ac="new-password" data-ph="Enter password here" data-meter></div>
+              <div data-pw="confirmPassword" data-label="Confirm password" data-ac="new-password" data-ph="Re-enter password here"></div>
+              <button class="btn" type="submit" id="go">Create account</button>
+            </form>
+            <div id="regDone" hidden class="aok">
+              <b>Check your inbox.</b>
+              We sent a verification link to your Gmail address. Verify it, then log in to make a reservation.
+            </div>
+            <p class="alinks">
+              <span>Already have an account? <a href="login.html" data-to-login>Login here.</a></span>
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script src="js/phone.js?v=m7"></script>
+    <script src="js/img.js?v=m9"></script>
+    <script src="js/data.js?v=m7"></script>
+    <script src="js/notify.js?v=m7"></script>
+    <script src="js/auth.js?v=m11"></script>
+    <script src="js/booking.js?v=m9"></script>
+    <script src="js/main.js?v=m12"></script>
+  </body>
+</html>

@@ -1,0 +1,352 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Bella Vista Oasis Spa | Contact &amp; Reservations</title>
+    <meta
+      name="description"
+      content="Contact Bella Vista Oasis Spa and send an appointment inquiry. The spa will reply to confirm availability."
+    />
+    <link rel="canonical" href="contact.html" />
+    <meta property="og:title" content="Bella Vista Oasis Spa | Contact &amp; Reservations" />
+    <meta
+      property="og:description"
+      content="Contact Bella Vista Oasis Spa and send an appointment inquiry. The spa will reply to confirm availability."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="assets/logo/logo.png" type="image/png" />
+    <script src="js/boot.js"></script>
+    <link rel="stylesheet" href="css/fonts.css?v=m7" />
+    <link rel="stylesheet" href="css/tokens.css?v=m11" />
+    <link rel="stylesheet" href="css/style.css?v=m19" />
+  </head>
+  <body data-page="contact">
+    <main id="main">
+      <section class="pb">
+        <div class="pbg" role="presentation"></div>
+        <div class="wrap">
+          <h1 class="pt">Contact &amp; Reservations</h1>
+          <p class="psub">Tell us how we can make your visit memorable.</p>
+        </div>
+      </section>
+      <section class="cr" id="contact">
+        <div class="wrap">
+          <div class="contact two">
+            <div class="reveal">
+              <span class="eb">Contact information</span>
+              <ul class="info" id="info"></ul>
+              <div class="panel hrs">
+                <span class="eb">Operating hours</span>
+                <ul class="info" id="hours"></ul>
+              </div>
+              <a class="btn line" id="fb" target="_blank" rel="noopener">Visit our Facebook page</a>
+            </div>
+            <div class="reveal">
+              <span class="eb">Location</span>
+              <div id="map"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="booking">
+        <div class="wrap">
+          <div class="intro reveal bk-intro">
+            <h2>Request an appointment</h2>
+          </div>
+          <div class="gate reveal" id="bookgate" hidden>
+            <h3>Reserve Your Experience</h3>
+            <p>
+              An account is required to make a reservation. Please sign in or create a Bella Vista Oasis Spa account to
+              continue.
+            </p>
+            <div class="hb">
+              <a class="btn" href="login.html?next=contact.html%23booking">Login</a>
+              <a class="btn line" href="register.html?next=contact.html%23booking">Create account</a>
+            </div>
+          </div>
+          <form id="form" novalidate class="reveal bk-form" hidden>
+            <div class="bk-notice"
+             
+            >
+              <strong>Operating Hours:</strong>
+              Daily, 1:00 PM – 9:00 PM (Asia/Manila).
+              <br />
+              <strong>Sanitization:</strong>
+              A 30-minute cleaning and sanitization buffer follows every session. Both treatment and cleaning must
+              conclude by 9:00 PM.
+              <br />
+              <strong>Cancellation Policy:</strong>
+              Rescheduling and cancellations must be made at least
+              <strong>24 hours</strong>
+              prior to your appointment time.
+            </div>
+
+            <div class="bk-main">
+            <!-- SECTION A: Customer Information -->
+            <div class="b-sec" id="sec-customer">
+              <div class="sec-head">
+                <span class="sec-badge">A</span>
+                <h3>Customer Information</h3>
+              </div>
+              <p class="who bk-who" id="who"></p>
+              <div class="f">
+                <label for="phone">Phone number</label>
+                <input
+                  id="phone"
+                  name="phone"
+                  type="tel"
+                  autocomplete="tel"
+                  placeholder="09XX XXX XXXX"
+                  maxlength="13"
+                  required
+                />
+                <div class="err">Phone number must contain 11 digits (09…) or 12 digits (639…).</div>
+              </div>
+            </div>
+
+            <!-- SECTION B: Treatment Details -->
+            <div class="b-sec" id="sec-treatment">
+              <div class="sec-head">
+                <span class="sec-badge">B</span>
+                <h3>Treatment Details</h3>
+              </div>
+              <div class="row">
+                <div class="f">
+                  <label for="interest">Select Treatment</label>
+                  <select id="interest" name="interest" required></select>
+                  <div class="err">Please choose a treatment.</div>
+                </div>
+                <div class="f">
+                  <label for="duration">Treatment Duration</label>
+                  <select id="duration" name="duration" required>
+                    <option value="">Choose a treatment first</option>
+                  </select>
+                  <div class="err">Please select a duration.</div>
+                </div>
+              </div>
+              <div class="f bk-mt14">
+                <label for="guests">Number of Guests (1–6)</label>
+                <input id="guests" name="guests" type="number" min="1" max="6" value="1" required />
+                <div class="err">Guest count must be between 1 and 6.</div>
+              </div>
+            </div>
+
+            <!-- SECTION C: Room Recommendation -->
+            <div class="b-sec" id="sec-room">
+              <div class="sec-head">
+                <span class="sec-badge">C</span>
+                <h3>Room Recommendation</h3>
+              </div>
+              <p class="bk-help">
+                Our dynamic recommendation engine selects the ideal suite based on your chosen treatment, duration,
+                guest count, and real-time availability:
+              </p>
+
+              <!-- Featured Recommended Room Card -->
+              <div id="roomRecBox" class="room-rec-card">
+                <div class="room-rec-badge">Recommended Suite</div>
+                <div class="room-rec-content">
+                  <div class="room-rec-top">
+                    <h3 id="recRoomName" class="room-title">Finding the best suite for you...</h3>
+                    <span id="recRoomStatus" class="room-status-pill available" hidden>Available</span>
+                  </div>
+                  <p id="recRoomDesc" class="room-desc">
+                  </p>
+                  <div class="room-specs">
+                    <span class="spec-item">
+                      <strong>Max Capacity:</strong>
+                      <span id="recRoomCap">-</span>
+                    </span>
+                    <span class="spec-item">
+                      <strong>Applicable Rate:</strong>
+                      <span id="recRoomRate">-</span>
+                    </span>
+                  </div>
+                  <div class="room-reason-box">
+                    <strong>Why this suite?</strong>
+                    <p class="bk-small" id="recRoomReason">
+                      We pick the best free suite once you choose your treatment, guests and time.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Alternative Eligible Rooms -->
+              <div id="altRoomsSection" style="margin-top: 16px; display: none">
+                <h4 class="bk-subhead">
+                  Other Eligible Suites:
+                </h4>
+                <div id="altRoomsList" class="alt-rooms-list"></div>
+              </div>
+
+              <!-- Hidden field for active selected room code -->
+              <input type="hidden" id="selectedRoomCode" name="selectedRoomCode" value="" />
+              <input type="hidden" id="selectedRoomId" name="selectedRoomId" value="" />
+            </div>
+
+            <!-- SECTION D: Appointment Schedule -->
+            <div class="b-sec" id="sec-schedule">
+              <div class="sec-head">
+                <span class="sec-badge">D</span>
+                <h3>Appointment Schedule</h3>
+              </div>
+              <div class="row">
+                <div class="f">
+                  <label for="date">Preferred date</label>
+                  <input id="date" name="date" type="date" required />
+                  <div class="err">Choose a date from today onward.</div>
+                </div>
+                <div class="f">
+                  <label for="time">Available time slots</label>
+                  <select id="time" name="time" required>
+                    <option value="">Choose date and treatment first</option>
+                  </select>
+                  <div class="err">Choose an available time.</div>
+                </div>
+              </div>
+              <p class="note bk-hint" id="slotHint"></p>
+            </div>
+
+            <!-- SECTION E: Health Declaration & Consent -->
+            <div class="b-sec health-card" id="sec-health">
+              <div class="sec-head">
+                <span class="sec-badge">E</span>
+                <h3>Health Declaration &amp; Consent</h3>
+              </div>
+              <p class="bk-fine">
+                To ensure your well-being, please declare any relevant health conditions, allergies, injuries, cardiac
+                conditions, or pregnancy (T&amp;C 03, 17, 20).
+              </p>
+              <div class="f bk-mb12">
+                <label class="bk-label-sm" for="msg">Health conditions, allergies, or special notes</label>
+                <textarea
+                  id="msg"
+                  name="msg"
+                  rows="2"
+                  placeholder="State 'None' or describe any allergies, skin sensitivities, or health concerns..."
+                ></textarea>
+              </div>
+              <div class="f bk-mb0">
+                <label class="bk-check"
+                 
+                >
+                  <input class="bk-check-box"
+                    id="agreeHealth"
+                    name="agreeHealth"
+                    type="checkbox"
+                    required
+                   
+                  />
+                  <span>
+                    <b>I confirm my health declaration is accurate and complete</b>
+                    , and I give consent to undergo the selected spa therapy. (BR-13, T&amp;C 17, 20)
+                  </span>
+                </label>
+                <div class="err" id="errHealth">Please confirm your health declaration before submitting.</div>
+              </div>
+            </div>
+
+            </div>
+            <aside class="bk-side" aria-label="Appointment summary and confirmation">
+            <!-- SECTION F: Appointment Summary -->
+            <div class="b-sec" id="sec-summary">
+              <div class="sec-head">
+                <span class="sec-badge">F</span>
+                <h3>Appointment Summary</h3>
+              </div>
+              <div id="priceSummaryBox" class="summary-box">
+                <div class="sum-grid">
+                  <div class="sum-item">
+                    <span class="sum-k">Treatment:</span>
+                    <strong id="sumService">—</strong>
+                  </div>
+                  <div class="sum-item">
+                    <span class="sum-k">Duration:</span>
+                    <strong id="sumDuration">—</strong>
+                  </div>
+                  <div class="sum-item">
+                    <span class="sum-k">Guests:</span>
+                    <strong id="sumGuests">1 Guest</strong>
+                  </div>
+                  <div class="sum-item">
+                    <span class="sum-k">Assigned Suite:</span>
+                    <strong id="sumRoom">-</strong>
+                  </div>
+                  <div class="sum-item bk-span">
+                    <span class="sum-k">Date &amp; Time:</span>
+                    <strong id="sumSchedule">Choose date &amp; time</strong>
+                  </div>
+                </div>
+                <div class="sum-total-wrap">
+                  <span class="bk-strong">Official Service Rate:</span>
+                  <span class="bk-price" id="priceDisplay">
+                    -
+                  </span>
+                </div>
+                <div class="bk-break" id="priceBreakdown"></div>
+              </div>
+            </div>
+
+            <!-- SECTION G: Final Confirmation -->
+            <div class="b-sec" id="sec-confirm">
+              <div class="sec-head">
+                <span class="sec-badge">G</span>
+                <h3>Final Confirmation</h3>
+              </div>
+              <div class="f bk-terms">
+                <label class="bk-check"
+                 
+                >
+                  <input class="bk-check-box"
+                    id="agreeTerms"
+                    name="agreeTerms"
+                    type="checkbox"
+                    required
+                   
+                  />
+                  <span>
+                    I have reviewed and agree to the
+                    <a class="bk-link"
+                      href="#"
+                      data-doc="Terms and Conditions"
+                     
+                    >
+                      Bella Vista Oasis Spa Terms and Conditions
+                    </a>
+                    , including the 15-minute arrival grace period and 24-hour cancellation downpayment policy. (BR-12,
+                    T&amp;C 01, 02)
+                  </span>
+                </label>
+                <div class="err" id="errTerms">You must accept the Terms and Conditions to proceed.</div>
+              </div>
+
+              <button class="btn bk-submit" type="submit" id="send">
+                Request Appointment
+              </button>
+              <div class="status" id="status" role="status" aria-live="polite"></div>
+            </div>
+                      </aside>
+          </form>
+        </div>
+      </section>
+      <section class="cta dk" id="reserve">
+        <div class="wrap reveal">
+          <h2>We look forward to meeting you.</h2>
+          <p>Prefer to read first? The FAQs answer most questions.</p>
+          <div class="hb">
+            <a class="btn" href="#booking">Book an appointment</a>
+            <a class="btn ghost" href="faqs.html">Read our FAQs</a>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script src="js/phone.js?v=m7"></script>
+    <script src="js/img.js?v=m9"></script>
+    <script src="js/data.js?v=m7"></script>
+    <script src="js/notify.js?v=m7"></script>
+    <script src="js/auth.js?v=m11"></script>
+    <script src="js/booking.js?v=m9"></script>
+    <script src="js/main.js?v=m12"></script>
+  </body>
+</html>

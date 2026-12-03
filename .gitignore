@@ -1,0 +1,7 @@
+/bellavista.sql
+/data/*
+!/data/.htaccess
+/php/config.local.php
+.env
+.env.*
+*.log

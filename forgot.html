@@ -1,0 +1,50 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Bella Vista Oasis Spa | Forgot Password</title>
+    <meta name="description" content="Request a secure link to reset your Bella Vista Oasis Spa password." />
+    <link rel="canonical" href="forgot.html" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="assets/logo/logo.png" type="image/png" />
+    <script src="js/boot.js"></script>
+    <link rel="stylesheet" href="css/fonts.css?v=m7" />
+    <link rel="stylesheet" href="css/tokens.css?v=m11" />
+    <link rel="stylesheet" href="css/style.css?v=m19" />
+  </head>
+  <body data-page="forgot">
+    <main id="main">
+      <section class="auth" data-auth>
+        <div class="authbg" role="presentation"></div>
+        <div class="acard">
+          <img class="alogo" src="assets/logo/logo.png" width="72" height="72" alt="Bella Vista Oasis Spa" />
+          <h1>Reset Password</h1>
+          <p class="asub">Enter your Gmail address and we will prepare a secure, one-time reset link.</p>
+          <form id="forgotForm" novalidate>
+            <div class="f" data-f="email">
+              <label for="email">Gmail address</label>
+              <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required />
+              <div class="err">Please enter a valid Gmail address.</div>
+            </div>
+            <button class="btn" type="submit" id="go">Send reset link</button>
+          </form>
+          <div id="forgotDone" hidden class="aok">
+            <b>Reset link prepared.</b>
+            <span data-when="email">If this address has an account, a reset link is on its way. It expires in 1 hour.</span>
+            <span data-when="log" hidden>No email server is set up on this computer. Open <code>data/mail.log</code> in the project folder, copy the newest link and open it in your browser. It expires in 1 hour.</span>
+            <span data-when="screen" hidden>This computer has no email server, so the link is shown here instead. It expires in 1 hour. <a class="btn sm" id="offlineLink" href="#">Choose a new password</a><br><small>If no button appears, there is no account with this email.</small></span>
+          </div>
+          <div class="alinks"><a href="login.html">Back to login</a></div>
+        </div>
+      </section>
+    </main>
+    <script src="js/phone.js?v=m7"></script>
+    <script src="js/img.js?v=m9"></script>
+    <script src="js/data.js?v=m7"></script>
+    <script src="js/notify.js?v=m7"></script>
+    <script src="js/auth.js?v=m11"></script>
+    <script src="js/booking.js?v=m9"></script>
+    <script src="js/main.js?v=m12"></script>
+  </body>
+</html>

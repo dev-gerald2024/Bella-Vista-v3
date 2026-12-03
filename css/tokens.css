@@ -1,0 +1,41 @@
+/* Bella Vista Oasis Spa - design tokens. Single source for colour, type and motion.
+   Loaded first on EVERY page (public, account, admin); css/style.css, css/account.css and css/admin.css only use these. */
+:root{
+  /* colour */
+  --forest:#203A2A;--deep:#14271C;--sage:#71806D;--gold:#C5A46D;--gd:#735617;
+  --iv:#F8F4EA;--cr:#EDE5D6;--ink:#20251F;--mut:#4a5a4d;
+  --line:rgba(197,164,109,.45);
+  /* accessibility: focus ring and form-control borders need 3:1 against their background.
+     --focus is dark gold on light surfaces; dark containers switch it to --gold (or white). */
+  --focus:var(--gd);--field:#857a5e;
+  /* type */
+  --font-display:"Cormorant Garamond",Georgia,serif;
+  --font-body:Jost,system-ui,sans-serif;
+  /* shape + motion */
+  --radius:2px;
+  --shadow-1:0 6px 24px rgba(20,39,28,.07);
+  --ease:cubic-bezier(.22,1,.36,1);
+  --hh:72px;
+  --z:1; /* current desktop zoom, set below; used to keep 100vh sections full height */
+}
+
+/* Desktop scale. The layout is designed for a ~1536px-wide screen (a typical laptop) and is scaled up
+   to bigger screens (like browser zoom, but automatic), so a laptop and a huge monitor show the same
+   proportions. Phones and tablets (960px and below) are not touched.
+   To make the public pages bigger/smaller, change the numbers below (all of them together). */
+@media (min-width: 1536px) { :root { zoom: 1; --z: 1; } }
+@media (min-width: 1690px) { :root { zoom: 1.1; --z: 1.1; } }
+@media (min-width: 1843px) { :root { zoom: 1.2; --z: 1.2; } }
+@media (min-width: 1997px) { :root { zoom: 1.3; --z: 1.3; } }
+@media (min-width: 2150px) { :root { zoom: 1.4; --z: 1.4; } }
+@media (min-width: 2304px) { :root { zoom: 1.5; --z: 1.5; } }
+@media (min-width: 2458px) { :root { zoom: 1.6; --z: 1.6; } }
+@media (min-width: 2611px) { :root { zoom: 1.7; --z: 1.7; } }
+@media (min-width: 2765px) { :root { zoom: 1.8; --z: 1.8; } }
+@media (min-width: 2918px) { :root { zoom: 1.9; --z: 1.9; } }
+@media (min-width: 3072px) { :root { zoom: 2; --z: 2; } }
+@media (min-width: 3226px) { :root { zoom: 2.1; --z: 2.1; } }
+@media (min-width: 3379px) { :root { zoom: 2.2; --z: 2.2; } }
+@media (min-width: 3533px) { :root { zoom: 2.3; --z: 2.3; } }
+@media (min-width: 3686px) { :root { zoom: 2.4; --z: 2.4; } }
+@media (min-width: 3840px) { :root { zoom: 2.5; --z: 2.5; } }
