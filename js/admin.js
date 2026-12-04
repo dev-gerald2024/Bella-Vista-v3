@@ -20,7 +20,7 @@ const bookingRow=(b,txns)=>{
  const pendingAmount=pending.reduce((sum,t)=>sum+Number(t.amount||0),0);
  const projectedPaid=Number(row.paidAmount||0)+pendingAmount,total=Number(row.amount||0);
  const projectedStatus=total>0&&projectedPaid>=total?"PAID":projectedPaid>0?"PARTIALLY_PAID":"UNPAID";
- return {...row,pendingPaymentAmount:pendingAmount,paymentDisplayStatus:pendingAmount>0?`${projectedStatus.replace(/_/g," ")} (CASH AT SPA PENDING)`:row.paymentStatus};
+ return {...row,pendingPaymentAmount:pendingAmount,paymentDisplayStatus:row.isOverdue?"OVERDUE":pendingAmount>0?`${projectedStatus.replace(/_/g," ")} (CASH AT SPA PENDING)`:row.paymentStatus};
 };
 const ld=k=>{
   if(k==="bookings"){const txns=DB.allTxns();return DB.allBookings().map(b=>bookingRow(b,txns))}
@@ -38,11 +38,33 @@ const SC={
  bookings:{t:"Booking",f:[["name","Customer name"],["phone","Phone"],["email","Email"],["service","Service"],["date","Date","date"],["time","Time","time"],["duration","Duration (minutes)","number"],["guests","Guests (1-6)","number"],["amount","Amount (\u20B1, optional, entered manually)","number"],["paymentStatus","Payment Status","select",["UNPAID","PARTIALLY_PAID","PAID","FORFEITED"]],["status","Status","select",["Pending","Confirmed","In_progress","Completed","Cancelled","No-show","Rejected"]]]},
  "res-rooms":{t:"Spa Room",f:[["code","Room Code (e.g. SR-1)"],["name","Room Name"],["category","Category","select",["Single Room Massage","Couples Suite","Family Spa Lounge"]],["minGuests","Min Guests","number"],["stdCap","Standard Capacity","number"],["maxCap","Max Capacity","number"],["status","Physical Status","select",["AVAILABLE","MAINTENANCE","INACTIVE"]],["desc","Notes","textarea"]]},
  "res-pkgs":{t:"Package",f:[["code","Package Code (e.g. PKG-SR)"],["name","Package Name"],["category","Category","select",["Single Room Massage","Couples Suite","Family Spa Lounge"]],["duration","Duration (minutes)","number"],["basePrice","Base Price (\u20B1)","number"],["extraGuestPrice","Extra Guest Price (\u20B1)","number"],["status","Status","select",["ACTIVE","INACTIVE"]],["desc","Description","textarea"]]},
- "res-th":{t:"Therapist",f:[["code","Employee Code (e.g. TH-001)"],["name","Full Name"],["phone","Phone"],["email","Email"],["specializations","Specializations (comma-separated)"],["status","Employment Status","select",["ACTIVE","INACTIVE"]],["avail","Availability Status","select",["AVAILABLE","ON_BREAK","OFF_DUTY","ON_LEAVE","INACTIVE"]]]},
+ "res-th":{t:"Therapist",f:[["code","Employee Code","autocode"],["name","Full Name"],["phone","Phone"],["email","Email"],["specializations","Specializations"],["status","Employment Status","select",["ACTIVE","INACTIVE"]],["avail","Availability Status","select",["AVAILABLE","ON_BREAK","OFF_DUTY","ON_LEAVE","INACTIVE"]]]},
  services:{t:"Service",f:[...TXT,["durations","Durations in minutes, e.g. 60, 90"],["prices","Prices in PHP, same order, e.g. 800, 1100"],["active","Available for booking","select",["Yes","No"]]]},rooms:{t:"Accommodation",f:TXT},wellness:{t:"Wellness item",f:TXT},
  faqs:{t:"FAQ",f:[["q","Question"],["a","Answer","textarea"]]},
  content:{t:"Content block",f:[["section","Section","select",["Brand statement","Address","Phone","Email","Opening hours","Accommodation information","Room amenities"]],["text","Text (Room amenities: one per line)","textarea"]]},
  team:{t:"Team member",f:[["name","Full name"],["role","Role / Position (e.g. Lead Developer)"],["bio","Short bio (500 characters at most)","textarea"],["photo","Photo (optional)","photo"],["email","Email (optional)"],["github","GitHub link, https://... (optional)"],["linkedin","LinkedIn link, https://... (optional)"]]}};
+function therapistSpecializationField(r){
+ const serviceNames=[...new Map(DB.content("services")
+  .filter(x=>x&&typeof x.name==="string"&&x.name.trim()&&x.active!==false&&String(x.active??"Yes").toLowerCase()!=="no")
+  .map(x=>[x.name.trim().toLowerCase(),x.name.trim()])).values()];
+ const selected=String(r.specializations||"").split(",").map(x=>x.trim()).filter(Boolean);
+ const selectedNames=new Set(selected.map(x=>x.toLowerCase()));
+ const allSelected=selected.some(x=>x.toUpperCase()==="ALL");
+ const activeNames=new Set(serviceNames.map(x=>x.toLowerCase()));
+ const options=serviceNames.map(name=>({name,legacy:false})).concat(
+  selected.filter(name=>name.toUpperCase()!=="ALL"&&!activeNames.has(name.toLowerCase())).map(name=>({name,legacy:true}))
+ );
+ return `<div class="f">
+  <label id="f_specializations_label">Specializations</label>
+  <div id="f_specializations" class="spec-list" role="group" aria-labelledby="f_specializations_label">
+   <label class="spec-option spec-all"><input type="checkbox" name="specializations_all" data-specialization-all value="ALL"${allSelected?" checked":""}><span>All services</span></label>
+   <div class="spec-divider"></div>
+   ${options.map(({name,legacy})=>`<label class="spec-option"><input type="checkbox" name="specialization" data-service-specialization value="${esc(name)}"${!allSelected&&selectedNames.has(name.toLowerCase())?" checked":""}${allSelected?" disabled":""}><span>${esc(name)}${legacy?' <small>(not currently offered)</small>':""}</span></label>`).join("")}
+   ${serviceNames.length?"":"<small>No active spa services are configured.</small>"}
+  </div>
+  <small>Select one or more active spa services, or choose All services.</small>
+ </div>`;
+}
 const HINT={team:"Members you add appear in the Meet the Team section of the About page (about.html). The section stays hidden until you add the first member. Upload each photo in the form.",wellness:"Items you add appear on the Wellness page under \"Wellness experiences\".",
  faqs:"Questions you add appear on the FAQs page after the built-in ones. A question worded exactly like a built-in one replaces its answer.",
  content:"Each block replaces one text on the public site: the footer, contact page, FAQ answers and accommodations. Use Edit to change a section that already has a block."};
@@ -184,7 +206,7 @@ document.querySelectorAll(".nav-group-header").forEach(hdr => {
 });
 const COLS={team:["name","role","bio"],bookings:["name","service","date","time","guests","amount","paymentStatus","status"]},vis=k=>{const s=SC[k],c=COLS[k];return c?c.map(n=>s.f.find(f=>f[0]===n)):s.f.slice(0,3)};
 const bk=()=>ld("bookings"),bkAll=()=>{const txns=DB.allTxns();return bk().concat(DB.archivedBookings().map(b=>bookingRow(b,txns)))},when=d=>d?new Date(d+"T00:00").toLocaleDateString(undefined,{year:"numeric",month:"short",day:"numeric"}):"\u2014";
-const cell=(r,[n,,t])=>t==="textarea"?esc((r[n]||"").slice(0,90)):n==="amount"?(r[n]?peso(r[n]):"\u2014"):n==="status"?`<span class="pill ${esc(r[n]).toLowerCase()}">${esc(r[n])}</span>`+(r.cancelReason&&/^(Cancelled|Rejected|No-show)$/i.test(r[n])?`<small class="rsn" title="${esc(r.cancelReason)}"><b>${/^Rejected$/i.test(r[n])?"Rejected":"Reason"}${r.cancelledBy?" ("+esc(String(r.cancelledBy).toLowerCase())+")":""}:</b> ${esc(r.cancelReason)}</small>`:""):n==="paymentStatus"?`<span class="pill ${r.pendingPaymentAmount>0?"pending":(r[n]||"unpaid").toLowerCase()}">${esc(r.paymentDisplayStatus||(r[n]||"UNPAID").replace(/_/g," "))}</span>`:n==="date"?when(r[n]):n==="service"?esc(r[n]||"\u2014")+((r.roomName||r.therapistName)?`<br><small style="color:var(--forest)">${r.roomName?"🚪 "+esc(r.roomName):""}${r.roomName&&r.therapistName?" · ":""}${r.therapistName?"👤 "+esc(r.therapistName):""}</small>`:""):esc(r[n]||"\u2014");
+const cell=(r,[n,,t])=>t==="textarea"?esc((r[n]||"").slice(0,90)):n==="amount"?(r[n]?peso(r[n]):"\u2014"):n==="status"?`<span class="pill ${esc(r[n]).toLowerCase()}">${esc(r[n])}</span>`+(r.cancelReason&&/^(Cancelled|Rejected|No-show)$/i.test(r[n])?`<small class="rsn" title="${esc(r.cancelReason)}"><b>${/^Rejected$/i.test(r[n])?"Rejected":"Reason"}${r.cancelledBy?" ("+esc(String(r.cancelledBy).toLowerCase())+")":""}:</b> ${esc(r.cancelReason)}</small>`:""):n==="paymentStatus"?`<span class="pill ${r.isOverdue?"overdue":r.pendingPaymentAmount>0?"pending":(r[n]||"unpaid").toLowerCase()}">${esc(r.paymentDisplayStatus||(r[n]||"UNPAID").replace(/_/g," "))}</span>`:n==="date"?when(r[n]):n==="service"?esc(r[n]||"\u2014")+((r.roomName||r.therapistName)?`<br><small style="color:var(--forest)">${r.roomName?"🚪 "+esc(r.roomName):""}${r.roomName&&r.therapistName?" · ":""}${r.therapistName?"👤 "+esc(r.therapistName):""}</small>`:""):esc(r[n]||"\u2014");
 const empty=m=>`<div class="empty">${m}</div>`,table=(h,rows,cap)=>`<div class="tw"><table><caption class="sr">${cap||$("#ttl").textContent}</caption><thead><tr>${h.map(x=>`<th scope="col"${x==="Actions"?' class="ac"':""}>${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
 /* ---- search, filter and pagination for every long list. Search/filter/page/rows-per-page are remembered per list. ---- */
 const GS={},GR={},SIZES=[10,25,50],gst=k=>GS[k]||(GS[k]={q:"",f:{},p:1,n:10}),gk=el=>el.closest("[data-g]").dataset.g;
@@ -375,7 +397,7 @@ const V={
   <div class="dx-row r2"><section class="dxc"><div class="dxh"><h2>Today</h2><a href="#b-cal">Calendar &rarr;</a></div>${today.length?`<ul class="l">${today.map(x=>`<li><b>${fmt(x.time)}</b> ${esc(x.name)} — ${esc(x.service||"No service")}${x.roomName?" · "+esc(x.roomName):' · <span style="color:var(--gd)">no room yet</span>'}<small>${esc(String(x.status).replace("_"," "))}</small></li>`).join("")}</ul>`:empty("No appointments today.")}</section>
   <section class="dxc"><div class="dxh"><h2>Live activity</h2><span class="live">Live</span></div>${V.log(5)}</section></div>
   <div class="dx-row r2"><section class="dxc"><div class="dxh"><h2>Coming up</h2><a href="#b-all">View all &rarr;</a></div>${upc.length?`<ul class="l">${upc.map(x=>`<li><b>${when(x.date)} ${fmt(x.time)}</b> ${esc(x.name)} \u2014 ${esc(x.service||"No service")}<small>${esc(String(x.status).replace("_"," "))}</small></li>`).join("")}</ul>`:empty("Nothing booked ahead yet. Add a booking to fill the calendar.")}</section>
-  <section class="dxc"><div class="dxh"><h2>Spa performance</h2></div>${hbars([["Rooms available now",pct(freeRooms,rooms.length)],["Therapists available now",pct(freeTh,ths.length)],["Completion rate",pct(done,live)],["Cancellation rate",pct(cx,b.length),"#c0625a"]],{suffix:"%",max:100})}</section></div>`},
+  <section class="dxc"><div class="dxh"><h2>Spa performance</h2></div>${hbars([["Rooms available",pct(freeRooms,rooms.length)],["Therapists available now",pct(freeTh,ths.length)],["Completion rate",pct(done,live)],["Cancellation rate",pct(cx,b.length),"#c0625a"]],{suffix:"%",max:100})}</section></div>`},
  "b-all":()=>list("bookings"),"b-arch"(){const a=DB.archivedBookings();return `<p class="demo">Archived bookings are kept with their payment records and still count in reports and revenue. Restore returns one to All Bookings.</p>`+grid("b-arch",{ph:"Search archived bookings",head:["Customer","Service","Date","Amount","Status","Actions"],empty:"No archived bookings.",fl:[{k:"status",t:"Status",o:STATUS_OPT}],
   items:a.map(r=>({h:`<tr><td>${esc(r.name)}</td><td>${esc(r.serviceName)}</td><td>${when(r.date)}</td><td>${r.amount?peso(r.amount):"—"}</td><td><span class="pill ${esc(r.status).toLowerCase()}">${esc(cap(r.status))}</span></td><td class="a"><button class="btn s" data-a="restore" data-i="${esc(r.id)}">Restore</button><button class="btn s d" data-a="del-perm" data-i="${esc(r.id)}" style="margin-left:4px">Delete Permanently</button></td></tr>`,s:flat(r),f:{status:cap(r.status)}}))})},"b-pend":()=>list("bookings",r=>r.status==="Pending"),
  "b-cal"(){const y=cm.getFullYear(),m=cm.getMonth(),n=new Date(y,m+1,0).getDate(),s=cm.getDay(),b=bk();let c=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d=>`<div class="h">${d}</div>`).join("")+Array.from({length:s},(_,i)=>`<div class="n"><b>${new Date(y,m,0).getDate()-s+i+1}</b></div>`).join("");
@@ -384,7 +406,7 @@ const V={
   return `<div class="bar"><button class="btn s" data-a="cal" data-v="-1">&larr; Prev</button><h2>${cm.toLocaleDateString(undefined,{month:"long",year:"numeric"})}</h2><button class="btn s" data-a="cal" data-v="1">Next &rarr;</button></div><div class="cal">${c}</div>`},
  "res-rooms"(){
   const rooms=DB.rooms();
-  return `<p class="demo">Physical spa rooms inventory. Base physical state (Available, Maintenance, Inactive) combined with appointment schedule and the ${bufMin()}-minute cleaning buffer determines real-time live availability.</p>
+  return `<p class="demo">Physical room status reflects whether a room is available for use, under maintenance, or inactive. Live state also marks rooms with upcoming appointments as reserved; those rooms can still be booked for non-overlapping times.</p>
   <div class="bar"><span>${rooms.length} ${rooms.length===1?"room":"rooms"}</span><button class="btn" data-a="add" data-k="res-rooms">Add Room</button></div>`+
   grid("res-rooms",{
     ph:"Search room code, name, category",
@@ -808,7 +830,17 @@ document.addEventListener("click", async e=>{
 /* add / edit form */
 let cur=null;
 function form(k,id){clearDirty();const s=SC[k],r=id?ld(k).find(x=>String(x.id)===String(id)):{status:"Pending",date:day(new Date())};cur={k,id};$("#dt").textContent=(id?"Edit ":"Add ")+s.t.toLowerCase();
- $("#fl").innerHTML=s.f.map(([n,l,t,o])=>`<div class="f"><label for="f_${n}">${l}</label>${t==="textarea"?`<textarea id="f_${n}" rows="3">${esc(r[n]||"")}</textarea>`:t==="photo"?`<input id="f_${n}" type="hidden" value="${esc(r[n]||"")}"><div class="ph-up"><div class="ph-pv" id="pv_${n}">${r[n]?`<img src="${esc(r[n])}" alt="">`:"<span>No photo</span>"}</div><div><input id="up_${n}" type="file" accept="image/jpeg,image/png,image/webp"><small id="ps_${n}">JPG, PNG or WebP. It is resized automatically.</small><button type="button" class="btn s d" id="pr_${n}"${r[n]?"":" hidden"}>Remove photo</button></div></div>`:t==="select"?`<select id="f_${n}">${o.map(x=>`<option${r[n]===x?" selected":""}>${x}</option>`).join("")}</select>`:`<input id="f_${n}" type="${t||"text"}" value="${esc(r[n]||"")}"${t==="number"?' min="0"':""}>`}</div>`).join("");
+ $("#fl").innerHTML=s.f.map(([n,l,t,o])=>k==="res-th"&&n==="specializations"?therapistSpecializationField(r):`<div class="f"><label for="f_${n}">${l}</label>${t==="textarea"?`<textarea id="f_${n}" rows="3">${esc(r[n]||"")}</textarea>`:t==="photo"?`<input id="f_${n}" type="hidden" value="${esc(r[n]||"")}"><div class="ph-up"><div class="ph-pv" id="pv_${n}">${r[n]?`<img src="${esc(r[n])}" alt="">`:"<span>No photo</span>"}</div><div><input id="up_${n}" type="file" accept="image/jpeg,image/png,image/webp"><small id="ps_${n}">JPG, PNG or WebP. It is resized automatically.</small><button type="button" class="btn s d" id="pr_${n}"${r[n]?"":" hidden"}>Remove photo</button></div></div>`:t==="select"?`<select id="f_${n}">${o.map(x=>`<option${r[n]===x?" selected":""}>${x}</option>`).join("")}</select>`:t==="autocode"?`<input id="f_${n}" type="text" value="${esc(r[n]||"")}" placeholder="${id?"":"Generated automatically on save"}" readonly><small>Employee codes are assigned automatically and cannot be changed.</small>`:`<input id="f_${n}" type="${t||"text"}" value="${esc(r[n]||"")}"${t==="number"?' min="0"':""}>`}</div>`).join("");
+ const specializationGroup=$("#f_specializations");
+ if(specializationGroup)specializationGroup.addEventListener("change",e=>{
+  const all=specializationGroup.querySelector("[data-specialization-all]");
+  const serviceBoxes=specializationGroup.querySelectorAll("[data-service-specialization]");
+  if(e.target.matches("[data-specialization-all]")){
+   serviceBoxes.forEach(box=>{box.disabled=all.checked;if(all.checked)box.checked=false});
+  }else if(e.target.matches("[data-service-specialization]")&&e.target.checked){
+   all.checked=false;serviceBoxes.forEach(box=>box.disabled=false);
+  }
+ });
  const ph=$("#f_phone");if(ph)formatPhoneInput(ph);
  trackForm($("#df"));
  s.f.filter(f=>f[2]==="photo").forEach(([n])=>{const inp=$("#up_"+n),hid=$("#f_"+n),pv=$("#pv_"+n),st=$("#ps_"+n),rm=$("#pr_"+n);
@@ -819,9 +851,11 @@ function form(k,id){clearDirty();const s=SC[k],r=id?ld(k).find(x=>String(x.id)==
     if(!r.ok){st.textContent=r.data.error||"Upload failed.";inp.value="";return}
     hid.value=r.data.path;pv.innerHTML=`<img src="${esc(r.data.path)}?t=${Date.now()}" alt="">`;st.textContent="Uploaded. Press Save to keep it.";rm.hidden=false}
    catch{st.textContent="That file could not be read as an image.";inp.value=""}}});
- $("#dlg").showModal();$("#fl input,#fl select,#fl textarea").focus()}
-$("#df").addEventListener("submit",async e=>{e.preventDefault();const {k,id}=cur,s=SC[k],d={};s.f.forEach(([n])=>d[n]=$("#f_"+n).value.trim());
- if(!d[s.f[0][0]]){$("#f_"+s.f[0][0]).focus();return}
+ $("#dlg").showModal();(k==="res-th"?$("#f_name"):$("#fl input,#fl select,#fl textarea"))?.focus()}
+$("#df").addEventListener("submit",async e=>{e.preventDefault();const {k,id}=cur,s=SC[k],d={};s.f.forEach(([n])=>{if(k==="res-th"&&n==="specializations"){const group=$("#f_specializations"),all=group.querySelector("[data-specialization-all]");d[n]=all.checked?"ALL":[...group.querySelectorAll("[data-service-specialization]:checked")].map(box=>box.value).join(", ")}else d[n]=$("#f_"+n).value.trim()});
+ const requiredField=k==="res-th"?"name":s.f[0][0];
+ if(!d[requiredField]){$("#f_"+requiredField).focus();return}
+ if(k==="res-th"&&!d.specializations){Notice.warning("Specialization Required","Select at least one spa service or choose All services.");return}
  if(d.phone){
   if(!isValidPhone(d.phone)){
    Notice.warning("Invalid Phone Number", "Phone number must contain 11 digits (09…) or 12 digits (639…).");
@@ -840,23 +874,40 @@ $("#df").addEventListener("submit",async e=>{e.preventDefault();const {k,id}=cur
 $("#dc").onclick=async()=>{if(await confirmDiscard())$("#dlg").close();};
 
 /* Resource Dialog Handlers */
+function refreshTherapistSelection(){
+  const wrap=$("#asgn-therapists");
+  if(!wrap)return;
+  const boxes=[...wrap.querySelectorAll("input[type=checkbox]")];
+  const count=boxes.filter(box=>box.checked).length;
+  const required=Math.max(1,Number(wrap.dataset.required)||1);
+  boxes.forEach(box=>{box.disabled=!box.checked&&count>=required});
+  const target=$("#asgn-th-count");
+  target.textContent=count>required
+    ? `${count} selected; remove ${count-required} to match the ${required} guests.`
+    : `${count} of ${required} therapists selected${count===required?"; maximum reached.":"; choose a different therapist for each guest."}`;
+}
 $("#asgn-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const bkId=$("#asgn_bkid").value;
   const roomSelect=$("#asgn_r");
   const roomId=roomSelect.value;
-  const thId=$("#asgn_t").value;
+  const therapistWrap=$("#asgn-therapists");
+  const therapistIds=[...therapistWrap.querySelectorAll("input[type=checkbox]:checked")].map(x=>Number(x.value));
+  const currentTherapistIds=(therapistWrap.dataset.cur||"").split(",").filter(Boolean).map(Number);
+  const requiredTherapists=Number(therapistWrap.dataset.required)||1;
   const curRoom=roomSelect.dataset.cur||"";
   const roomChanged=!roomSelect.disabled&&roomId&&String(roomId)!==String(curRoom);
-  const therapistChanged=thId&&String(thId)!==String($("#asgn_t").dataset.cur||"");
+  const therapistChanged=therapistIds.length!==currentTherapistIds.length||therapistIds.some(id=>!currentTherapistIds.includes(id));
   if(!roomChanged&&!therapistChanged){Notice.warning("Assignment Required", "Please edit the room or select a therapist to assign.");return}
+  if(therapistIds.length>requiredTherapists){Notice.warning("Therapist Limit Reached",`A booking for ${requiredTherapists} guests can have no more than ${requiredTherapists} therapist assignments.`);return}
+  if(therapistChanged&&therapistIds.length!==requiredTherapists){Notice.warning("Therapist Count Required",`Select one therapist for each guest (${requiredTherapists} required).`);return}
   const reason=($("#asgn_reason")?$("#asgn_reason").value:"").trim();
   if(roomChanged&&roomSelect.dataset.hasCurrent==="true"&&reason.length<5){Notice.warning("Reason Required","Enter a reason (at least 5 characters) to change the customer's room.");return}
   const rObj = DB.rooms().find(r=>String(r.id)===String(roomId));
-  const thObj = DB.therapists().find(t=>String(t.id)===String(thId));
+  const therapistNames=therapistIds.map(id=>DB.therapists().find(t=>Number(t.id)===id)?.full_name).filter(Boolean);
   const ok = await Notice.confirm({
-   title: "Confirm Room & Therapist Assignment?",
-   message: "Save resource assignment for Booking #"+bkId+"?" + (roomChanged&&rObj?"\n• Suite: "+esc(rObj.room_code)+" ("+esc(rObj.room_name)+")":"") + (thObj?"\n• Therapist: "+esc(thObj.employee_code)+" ("+esc(thObj.full_name)+")":""),
+   title: "Confirm Room and Therapist Assignments?",
+   message: "Save resource assignment for Booking #"+bkId+"?" + (roomChanged&&rObj?"\n• Suite: "+esc(rObj.room_code)+" ("+esc(rObj.room_name)+")":"") + (therapistNames.length?"\n• Therapists: "+therapistNames.map(esc).join(", "):""),
    confirmLabel: "Assign Resources",
    cancelLabel: "Cancel"
   });
@@ -866,13 +917,17 @@ $("#asgn-form").addEventListener("submit",async e=>{
     if(!r.ok){Notice.error("Room Assignment Failed", r.data.error||"Could not assign room.");return}
   }
   if(therapistChanged){
-    const r=await DB.assignTherapist(bkId,thId);
+    const r=await DB.assignTherapist(bkId,therapistIds);
     if(!r.ok){Notice.error("Therapist Assignment Failed", r.data.error||"Could not assign therapist.");return}
   }
-  Notice.toast("success", "Room & therapist assigned successfully.");
+  Notice.toast("success", "Room and therapist assignments saved successfully.");
   clearDirty();await DB.loadAdmin();
   $("#asgn-dlg").close();
   show();
+});
+$("#asgn-form").addEventListener("change",e=>{
+  if(!e.target.matches("#asgn-therapists input[type=checkbox]"))return;
+  refreshTherapistSelection();
 });
 
 $("#maint-form").addEventListener("submit",async e=>{
@@ -1096,7 +1151,7 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
     cancelLabel:"Cancel"
    });
    if(!ok)return;
-  }else if(v==="In_progress"){if(!item.therapistName&&!item.therapistId){Notice.warning("Therapist Required","No therapist has been assigned to this booking yet. Please assign a therapist before starting the treatment.");return}if(!["PAID","PARTIALLY_PAID"].includes(String(item.paymentStatus||"UNPAID").toUpperCase())){Notice.warning("Payment Required","This booking is UNPAID. Treatment can only start once it is partially paid or paid.");return}
+  }else if(v==="In_progress"){const requiredTherapists=Math.max(1,Number(item.guests)||1),assignedTherapists=Array.isArray(item.therapistIds)?item.therapistIds.length:(item.therapistId?1:0);if(assignedTherapists<requiredTherapists){Notice.warning("Therapists Required",`Assign one therapist to each guest before starting treatment (${assignedTherapists} of ${requiredTherapists} assigned).`);return}if(!["PAID","PARTIALLY_PAID"].includes(String(item.paymentStatus||"UNPAID").toUpperCase())){Notice.warning("Payment Required","This booking is UNPAID. Treatment can only start once it is partially paid or paid.");return}
    const ok=await Notice.confirm({
     title:"Start Treatment?",
     message:"Mark this appointment as In Progress? The customer has arrived and treatment has begun.",
@@ -1141,7 +1196,11 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
   const hasCurrent=!!(item.roomName||item.roomId);
   if(cur&&!rooms.some(r=>String(r.id)===String(cur.id)))rooms.unshift(cur);
   const serviceName=String(item.serviceName||item.service||"").trim();
-  const ths=DB.therapists().filter(t=>t.employment_status==="ACTIVE"&&(t.specialization==="ALL"||String(t.specialization||"").split(",").some(s=>s.trim().toLowerCase()===serviceName.toLowerCase())));
+  const allTherapists=DB.therapists();
+  const ths=allTherapists.filter(t=>t.employment_status==="ACTIVE"&&(t.specialization==="ALL"||String(t.specialization||"").split(",").some(s=>s.trim().toLowerCase()===serviceName.toLowerCase())));
+  const requiredTherapists=Math.max(1,Number(item.guests)||1);
+  const currentTherapistIds=Array.isArray(item.therapistIds)?item.therapistIds.map(Number):(item.therapistId?[Number(item.therapistId)]:[]);
+  const selectedTherapistIds=currentTherapistIds.filter(id=>ths.some(t=>Number(t.id)===id));
   const roomLabel=cur?`${esc(cur.room_code)} — ${esc(cur.room_name)} (${esc(cur.category_name||cur.category_code)}, max ${cur.max_capacity} guests)`:esc(item.roomName||item.roomId||"None");
   $("#asgn-body").innerHTML=`
     <p><b>Booking #${esc(item.id)}: ${esc(item.name)}</b><br>
@@ -1161,16 +1220,18 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
       </div>
     </div>
     <div class="f">
-      <label for="asgn_t">Assign Therapist</label>
-      <select id="asgn_t" data-cur="${esc(item.therapistId||"")}">
-        <option value="">-- Keep Current (${esc(item.therapistName||"None")}) --</option>
-        ${ths.map(t=>`<option value="${esc(t.id)}">${esc(t.employee_code)} — ${esc(t.full_name)} (${esc(t.specialization)})</option>`).join("")}
-      </select>
-      <small>Only therapists qualified for ${esc(serviceName||"this service")} are listed.${ths.length?"":" No active therapist is currently configured for this service."}</small>
+      <label>Assign Therapists (${requiredTherapists} required)</label>
+      <div id="asgn-therapists" data-cur="${esc(currentTherapistIds.join(","))}" data-required="${requiredTherapists}" style="max-height:180px;overflow:auto;border:1px solid var(--bd,#ccc);padding:8px;display:grid;gap:6px">
+        ${ths.map(t=>`<label style="display:flex;align-items:center;gap:8px;font-weight:400"><input type="checkbox" name="asgn_therapist" value="${esc(t.id)}"${selectedTherapistIds.includes(Number(t.id))?" checked":""}${selectedTherapistIds.length>=requiredTherapists&&!selectedTherapistIds.includes(Number(t.id))?" disabled":""} style="width:auto;margin:0"><span>${esc(t.employee_code)} — ${esc(t.full_name)} (${esc(t.specialization)})</span></label>`).join("")}
+        ${ths.length?"":"<small>No active therapist is configured for this service.</small>"}
+      </div>
+      <small id="asgn-th-count" data-required="${requiredTherapists}">${selectedTherapistIds.length} of ${requiredTherapists} therapists selected. Choose a different therapist for each guest.</small>
+      ${ths.length<requiredTherapists?`<small style="color:#b42318">Only ${ths.length} active therapists qualify for this service. Add or activate more therapists to assign all ${requiredTherapists} guests.</small>`:""}
+      ${currentTherapistIds.length?`<small>Currently assigned: <b>${esc(item.therapistName||currentTherapistIds.map(id=>allTherapists.find(t=>Number(t.id)===id)?.full_name||"Unknown therapist").join(", "))}</b></small>`:""}
     </div>
     <input type="hidden" id="asgn_bkid" value="${esc(item.id)}">
   `;
-  trackForm($("#asgn-form"));$("#asgn-dlg").showModal();
+  refreshTherapistSelection();trackForm($("#asgn-form"));$("#asgn-dlg").showModal();
  }
  else if(a==="maint"){
   const r=DB.rooms().find(x=>String(x.id)===String(i));

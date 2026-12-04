@@ -346,6 +346,11 @@ main {
 .badge.NO-SHOW {
   background: #ecd3cf;
 }
+.badge.OVERDUE {
+  background: #fce8e6;
+  color: #b42318;
+  border: 1px solid #f4b4ae;
+}
 .empty {
   text-align: center;
   padding: clamp(36px, 6vw, 64px) 20px;

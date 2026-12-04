@@ -11,6 +11,7 @@ const CONTENT_KEYS = ['services', 'rooms', 'wellness', 'faqs', 'content', 'team'
 const REASONS = ['Schedule conflict', 'Change of plans', 'Found another time', 'Other'];
 const CONTACTS = ['', 'Email', 'Phone call', 'SMS'];
 const TXQ = 'SELECT t.*,b.created_at AS bcreated FROM transactions t JOIN bookings b ON b.id=t.booking_id';
+const OVERDUE_CANCEL_REASON = 'OVERDUE: Payment was not received by the scheduled start time.';
 
 function pad($n): string { return str_pad((string)$n, 4, '0', STR_PAD_LEFT); }
 function yr(array $r): string { return substr((string)$r['created_at'], 0, 4); }
@@ -18,12 +19,50 @@ function bk_ref(array $r): string { return 'BK-' . yr($r) . '-' . pad($r['id']);
 function cus_ref($id): string { return 'CUS-' . pad($id); }
 function parse_ref($s, string $p): ?int { return preg_match('/^' . $p . '-(?:\d{4}-)?(\d{1,9})$/D', str($s), $m) ? (int)$m[1] : null; }
 
+function booking_therapists_by_booking(?int $uid = null): array {
+  $sql = "SELECT a.booking_id,a.therapist_id,a.status,t.full_name,t.employee_code
+          FROM appointment_therapist_assignments a
+          JOIN therapists t ON t.id=a.therapist_id
+          JOIN bookings b ON b.id=a.booking_id
+          WHERE 1=1";
+  $params = [];
+  if ($uid !== null) { $sql .= ' AND b.user_id=?'; $params[] = $uid; }
+  $sql .= ' ORDER BY a.booking_id,a.id';
+  $map = [];
+  foreach (qa($sql, $params) as $r) {
+    $bookingId = (int)$r['booking_id'];
+    $map[$bookingId] ??= ['hasHistory' => true, 'therapists' => []];
+    if ($r['status'] === 'ASSIGNED') {
+      $map[$bookingId]['therapists'][] = [
+        'id' => (int)$r['therapist_id'],
+        'name' => $r['full_name'],
+        'employeeCode' => $r['employee_code']
+      ];
+    }
+  }
+  return $map;
+}
+
 /* ----- shapes sent to the browser (identical to the Node API) ----- */
-function shape_booking(array $r): array {
+function shape_booking(array $r, array $assignedTherapists = []): array {
   $cEnd = null;
   if (!empty($r['time']) && !empty($r['duration']) && is_numeric($r['duration'])) {
     $cEnd = cleaning_end_hm((string)$r['time'], (int)$r['duration']);
   }
+  $hasTherapistHistory = !empty($assignedTherapists['hasHistory']);
+  $assignedTherapists = $assignedTherapists['therapists'] ?? [];
+  if (!$assignedTherapists && !$hasTherapistHistory && !empty($r['therapist_id'])) {
+    $assignedTherapists[] = [
+      'id' => (int)$r['therapist_id'],
+      'name' => $r['therapist_name'] ?? null,
+      'employeeCode' => $r['therapist_code'] ?? null
+    ];
+  }
+  $therapistIds = array_column($assignedTherapists, 'id');
+  $therapistNames = array_values(array_filter(array_column($assignedTherapists, 'name')));
+  $isOverdue = $r['status'] === 'CANCELLED'
+    && ($r['cancelled_by'] ?? '') === 'SYSTEM'
+    && ($r['cancellation_reason'] ?? '') === OVERDUE_CANCEL_REASON;
   return [
     'id'                 => bk_ref($r),
     'customerId'         => $r['user_id'] ? cus_ref($r['user_id']) : '',
@@ -47,12 +86,16 @@ function shape_booking(array $r): array {
     'rescheduledBy'      => $r['rescheduled_by'] ?? null,
     'roomId'             => $r['room_id'] ?? null,
     'roomName'           => $r['room_name'] ?? ($r['room_id'] ?? null),
-    'therapistId'        => !empty($r['therapist_id']) ? (int)$r['therapist_id'] : null,
-    'therapistName'      => $r['therapist_name'] ?? null,
+    'therapistId'        => $therapistIds[0] ?? null,
+    'therapistName'      => $therapistNames ? implode(', ', $therapistNames) : ($hasTherapistHistory ? null : ($r['therapist_name'] ?? null)),
+    'therapistIds'       => $therapistIds,
+    'therapistNames'     => $therapistNames,
+    'therapists'         => $assignedTherapists,
     'packageId'          => !empty($r['package_id']) ? (int)$r['package_id'] : null,
     'packageName'        => $r['package_name'] ?? null,
     'packageCode'        => $r['package_code'] ?? null,
     'paymentStatus'      => $r['payment_status'] ?? 'UNPAID',
+    'isOverdue'          => $isOverdue,
     'paidAmount'         => (float)($r['paid_amount'] ?? 0.0),
     'downpaymentRequired'=> (float)($r['downpayment_required'] ?? 0.0),
     'remainingBalance'   => in_array($r['status'], ['CANCELLED', 'REJECTED'], true) || in_array($r['payment_status'] ?? '', ['REFUNDED', 'FORFEITED'], true) ? 0.0 : max(0.0, (float)$r['amount'] - (float)($r['paid_amount'] ?? 0.0)),
@@ -127,6 +170,9 @@ function set_status(int $id, string $status, string $reason = '', ?string $by = 
     'REJECTED'    => ['Reservation declined', 'Your reservation request was declined.'],
     'NO-SHOW'     => ['Marked as no-show', 'Your reservation was marked as a no-show.']
   ][$status] ?? null;
+  if ($status === 'CANCELLED' && $reason === OVERDUE_CANCEL_REASON) {
+    $m = ['Reservation overdue and cancelled', 'Your reservation was automatically cancelled because payment was not received by its scheduled start time. It is marked overdue.'];
+  }
   if ($m && !empty($b['user_id'])) { act($b['user_id'], $m[0] . ': ' . $b['service']); notify($b['user_id'], $m[1]); }
   if (!in_array($status, ['PENDING', 'CONFIRMED', 'IN_PROGRESS'], true)) {
     run("UPDATE reschedule_requests SET status='WITHDRAWN',decided_at=? WHERE booking_id=? AND status='PENDING'", [now(), $id]);
@@ -298,10 +344,32 @@ function api_list_my_bookings(array $user): void {
 }
 
 /* ======================= customer portal ======================= */
+/* Cancel confirmed, completely unpaid bookings at their scheduled start. The shared booking lock prevents a payment
+   submitted at the same time from racing the cancellation; set_status() sends the customer notification and releases resources. */
+function auto_cancel_overdue_bookings(?int $uid = null): void {
+  $sql = "SELECT * FROM bookings WHERE archived=0 AND status='CONFIRMED' AND payment_status='UNPAID' AND preferred_date<>'' AND time<>'' AND preferred_date<=?";
+  $par = [today()];
+  if ($uid !== null) { $sql .= ' AND user_id=?'; $par[] = $uid; }
+  foreach (qa($sql, $par) as $r) {
+    $lock = try_booking_lock((int)$r['id']);
+    if (!$lock) continue;
+    $cancelled = tx(function () use ($r) {
+      $current = q1('SELECT * FROM bookings WHERE id=? FOR UPDATE', [$r['id']]);
+      if (!$current || $current['status'] !== 'CONFIRMED' || $current['payment_status'] !== 'UNPAID') return null;
+      $scheduledAt = appt_ts($current['preferred_date'], $current['time']);
+      if ($scheduledAt <= 0 || $scheduledAt > time()) return null;
+      set_status((int)$current['id'], 'CANCELLED', OVERDUE_CANCEL_REASON, 'SYSTEM');
+      return $current;
+    });
+    if ($cancelled) {
+      admin_log(null, 'Unpaid booking marked overdue', bk_ref($cancelled), 'Payment was not received by the scheduled start time', 'System');
+    }
+  }
+}
+
 /* Auto-complete: a fully PAID booking that is CONFIRMED or IN_PROGRESS is marked COMPLETED once its scheduled time + duration has passed.
-   Uses set_status() so notifications, activity log, room/therapist release and payment sync behave exactly like an admin completing it.
-   Runs lazily (no cron): for one customer when they load their portal, and for everyone (throttled to once a minute) when admin loads data.
-   Unpaid / partly paid / no-show-candidate bookings are never touched, so admins keep control of those. */
+   Both time-based updates use set_status() so notifications, activity log, resource release and payment sync stay consistent.
+   Runs lazily (no cron): for one customer when they load their portal, and for everyone (throttled to once a minute) when admin loads data. */
 function auto_complete_bookings(?int $uid = null): void {
   try {
     if ($uid === null) {   // global sweep: at most once per minute
@@ -309,6 +377,7 @@ function auto_complete_bookings(?int $uid = null): void {
       if (is_file($f) && time() - (int)@filemtime($f) < 60) return;
       @touch($f);
     }
+    auto_cancel_overdue_bookings($uid);
     $sql = "SELECT * FROM bookings WHERE archived=0 AND status IN ('CONFIRMED','IN_PROGRESS') AND payment_status='PAID' AND preferred_date<>'' AND time<>'' AND preferred_date<=?";
     $par = [today()];
     if ($uid !== null) { $sql .= ' AND user_id=?'; $par[] = $uid; }
@@ -450,6 +519,7 @@ function shape_resched(array $r): array {
 }
 function portal_bookings(int $uid): array {
   $rows = qa('SELECT b.*, pk.name AS package_name, pk.package_code FROM bookings b LEFT JOIN packages pk ON pk.id=b.package_id WHERE b.user_id=? AND b.hidden_for_customer=0 ORDER BY b.preferred_date DESC,b.time DESC,b.id DESC', [$uid]);
+  $therapistsByBooking = booking_therapists_by_booking($uid);
   $rs = []; foreach (qa('SELECT * FROM reschedule_requests WHERE user_id=? ORDER BY id', [$uid]) as $r) $rs[(int)$r['booking_id']] = $r;   // the newest request per booking wins
   $rv = []; foreach (qa('SELECT * FROM reviews WHERE user_id=?', [$uid]) as $r) $rv[(int)$r['booking_id']] = $r;
 
@@ -469,8 +539,9 @@ function portal_bookings(int $uid): array {
     }
   }
 
-  return array_map(function ($b) use ($rs, $rv, $txMap) {
-    $o = shape_booking($b); $id = (int)$b['id']; $v = $rv[$id] ?? null;
+  return array_map(function ($b) use ($rs, $rv, $txMap, $therapistsByBooking) {
+    $id = (int)$b['id'];
+    $o = shape_booking($b, $therapistsByBooking[$id] ?? []); $v = $rv[$id] ?? null;
     $o['reschedule'] = isset($rs[$id]) ? shape_resched($rs[$id]) : null;
     $o['review'] = $v ? ['rating' => (int)$v['rating'], 'comment' => $v['comment'], 'createdAt' => iso($v['created_at'])] : null;
     $txInfo = $txMap[$id] ?? ['paid' => (float)($b['paid_amount'] ?? 0.0), 'refunded' => 0.0];
@@ -629,6 +700,8 @@ function admin_review_visibility(string $rid, array $b): void {
 function admin_snapshot(): array {
   auto_complete_bookings();
   $content = []; foreach (qa('SELECT content_key,json FROM content') as $r) $content[$r['content_key']] = jparse($r['json'], []);
+  $therapistsByBooking = booking_therapists_by_booking();
+  $shapeAdminBooking = fn($b) => shape_booking($b, $therapistsByBooking[(int)$b['id']] ?? []);
   $bksQuery = "SELECT b.*, t.full_name AS therapist_name, t.employee_code AS therapist_code, rm.room_name, pk.name AS package_name, pk.package_code 
                FROM bookings b 
                LEFT JOIN therapists t ON t.id = b.therapist_id 
@@ -652,12 +725,19 @@ function admin_snapshot(): array {
     'cleaningRooms'      => count(array_filter($activeRooms, fn($r) => $r['liveStatus'] === 'CLEANING')),
     'maintenanceRooms'   => count(array_filter($allRooms, fn($r) => $r['room_status'] === 'MAINTENANCE' || $r['liveStatus'] === 'MAINTENANCE')),
     'activeTherapists'   => count($activeTherapists),
-    'unassignedBookings' => (int)q1("SELECT COUNT(*) AS c FROM bookings WHERE archived = 0 AND status IN ('PENDING','CONFIRMED','IN_PROGRESS') AND (room_id IS NULL OR room_id = '' OR therapist_id IS NULL)")['c']
+    'unassignedBookings' => (int)q1("SELECT COUNT(*) AS c FROM bookings
+      WHERE archived = 0 AND status IN ('PENDING','CONFIRMED','IN_PROGRESS')
+        AND (room_id IS NULL OR room_id = '' OR IF(
+          EXISTS(SELECT 1 FROM appointment_therapist_assignments h WHERE h.booking_id=bookings.id),
+          (SELECT COUNT(*) FROM appointment_therapist_assignments a JOIN therapists t ON t.id=a.therapist_id
+           WHERE a.booking_id=bookings.id AND a.status='ASSIGNED' AND t.employment_status='ACTIVE'),
+          IF(therapist_id IS NULL, 0, 1)
+        ) < GREATEST(1, guests))")['c']
   ];
 
   return ['admin' => [
-    'bookings' => array_map('shape_booking', qa($bksQuery . ' WHERE b.archived=0 ORDER BY b.id DESC')),
-    'archived' => array_map('shape_booking', qa($bksQuery . ' WHERE b.archived=1 ORDER BY b.id DESC')),
+    'bookings' => array_map($shapeAdminBooking, qa($bksQuery . ' WHERE b.archived=0 ORDER BY b.id DESC')),
+    'archived' => array_map($shapeAdminBooking, qa($bksQuery . ' WHERE b.archived=1 ORDER BY b.id DESC')),
     'checks' => security_checks(), 'live' => prod(),
     'reschedules' => array_map(fn($r) => shape_resched($r) + ['booking' => bk_ref(['id' => $r['booking_id'], 'created_at' => $r['bcreated']]), 'customer' => $r['name'], 'service' => $r['service'], 'currentDate' => $r['cdate'], 'currentTime' => $r['ctime'], 'bookingStatus' => $r['bstatus'], 'decidedBy' => $r['decided_by'] ?? '', 'decidedAt' => $r['decided_at'] ? iso($r['decided_at']) : ''],
       qa('SELECT r.*,b.created_at AS bcreated,b.name,b.service,b.preferred_date AS cdate,b.time AS ctime,b.status AS bstatus FROM reschedule_requests r JOIN bookings b ON b.id=r.booking_id ORDER BY r.id DESC')),
@@ -767,15 +847,19 @@ function move_booking_resources(array $bk, string $newDate, string $newTime, ?st
       run("UPDATE bookings SET room_id=NULL WHERE id=?", [$bk['id']]);
     }
   }
-  $thAsgn = q1("SELECT * FROM appointment_therapist_assignments WHERE booking_id=? AND status='ASSIGNED'", [$bk['id']]);
-  if ($thAsgn) {
-    $thChk = is_therapist_available((int)$thAsgn['therapist_id'], $newDate, $newTime, $dur, $service ?? $bk['service'], (int)$bk['id']);
-    if ($thChk['ok']) {
-      run("UPDATE appointment_therapist_assignments SET assigned_date=?, start_time=?, end_time=? WHERE id=?", [$newDate, $newTime, $endTime, $thAsgn['id']]);
-    } else {
-      run("UPDATE appointment_therapist_assignments SET status='RELEASED' WHERE id=?", [$thAsgn['id']]);
-      run("UPDATE bookings SET therapist_id=NULL WHERE id=?", [$bk['id']]);
+  $thAsgns = qa("SELECT * FROM appointment_therapist_assignments WHERE booking_id=? AND status='ASSIGNED' ORDER BY id", [$bk['id']]);
+  if ($thAsgns) {
+    $keptTherapistIds = [];
+    foreach ($thAsgns as $thAsgn) {
+      $thChk = is_therapist_available((int)$thAsgn['therapist_id'], $newDate, $newTime, $dur, $service ?? $bk['service'], (int)$bk['id']);
+      if ($thChk['ok']) {
+        run("UPDATE appointment_therapist_assignments SET assigned_date=?, start_time=?, end_time=? WHERE id=?", [$newDate, $newTime, $endTime, $thAsgn['id']]);
+        $keptTherapistIds[] = (int)$thAsgn['therapist_id'];
+      } else {
+        run("UPDATE appointment_therapist_assignments SET status='RELEASED' WHERE id=?", [$thAsgn['id']]);
+      }
     }
+    run('UPDATE bookings SET therapist_id=? WHERE id=?', [$keptTherapistIds[0] ?? null, $bk['id']]);
   }
 }
 
@@ -810,7 +894,7 @@ function admin_save_booking(array $b): void {
 
     // Status transition validation
     if ($d['status'] !== $old['status']) {
-      $stErr = validate_status_transition($old['status'], $d['status'], true, $d['date'], $d['time'], $old['payment_status'] ?? null, $old['therapist_id'] ?? null);
+      $stErr = validate_status_transition($old['status'], $d['status'], true, $d['date'], $d['time'], $old['payment_status'] ?? null, $old['therapist_id'] ?? null, $id, (int)$d['guests']);
       if ($stErr) fail($stErr, 400);
     }
 
@@ -819,6 +903,16 @@ function admin_save_booking(array $b): void {
           [$d['name'], $d['phone'], $d['email'], $d['service'], $d['date'], $d['time'], $dur, $d['guests'], $d['amount'], $id]);
       if ($d['date'] !== '' && $d['time'] !== '' && ($d['date'] !== $old['preferred_date'] || $d['time'] !== $old['time'] || (string)$dur !== (string)$old['duration'] || $d['service'] !== $old['service'])) {
         move_booking_resources($old, $d['date'], $d['time'], $d['service'], $dur);   // room, cleaning slot and therapist follow the new time
+      }
+      if ((int)$d['guests'] < (int)($old['guests'] ?? 1)) {
+        $hasAssignmentHistory = q1('SELECT id FROM appointment_therapist_assignments WHERE booking_id=? LIMIT 1', [$id]);
+        if ($hasAssignmentHistory) {
+          $assignments = qa("SELECT id,therapist_id FROM appointment_therapist_assignments WHERE booking_id=? AND status='ASSIGNED' ORDER BY id", [$id]);
+          foreach (array_slice($assignments, (int)$d['guests']) as $assignment) {
+            run("UPDATE appointment_therapist_assignments SET status='RELEASED' WHERE id=?", [$assignment['id']]);
+          }
+          run('UPDATE bookings SET therapist_id=? WHERE id=?', [$assignments[0]['therapist_id'] ?? null, $id]);
+        }
       }
       if ($d['status'] !== $old['status']) {
         set_status($id, $d['status'], $d['status'] === 'CANCELLED' ? 'Admin status update' : '', $adminName);
@@ -866,7 +960,7 @@ function admin_booking_status(string $ref, array $b): void {
   if (!in_array($s, STATUSES, true)) fail('Choose a valid status.');
 
   // Validate status transition
-  $stErr = validate_status_transition($old['status'], $s, true, $old['preferred_date'], $old['time'], $old['payment_status'] ?? null, $old['therapist_id'] ?? null);
+  $stErr = validate_status_transition($old['status'], $s, true, $old['preferred_date'], $old['time'], $old['payment_status'] ?? null, $old['therapist_id'] ?? null, $id, (int)($old['guests'] ?? 1));
   if ($stErr) fail($stErr, 400);
 
   $admin = admin_actor();

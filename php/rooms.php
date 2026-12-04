@@ -182,6 +182,8 @@ function maintenance_window(array $m, string $date): array {
 
 /**
  * Calculates real-time room operational & occupancy status for a given point in time or today.
+ * Dashboard calls without a date/time show future active bookings as RESERVED; completed bookings still observe
+ * their current-day treatment and cleaning windows, then become AVAILABLE.
  * States: AVAILABLE, RESERVED, OCCUPIED, CLEANING, MAINTENANCE, INACTIVE
  */
 function calculate_room_live_status(int $roomId, ?string $date = null, ?string $time = null): string {
@@ -189,6 +191,7 @@ function calculate_room_live_status(int $roomId, ?string $date = null, ?string $
   if (!$room) return 'INACTIVE';
   if ($room['room_status'] === 'INACTIVE') return 'INACTIVE';
 
+  $includeUpcoming = $date === null && $time === null;
   $tz = new DateTimeZone(cfg('TIMEZONE') ?: 'Asia/Manila');
   $now = new DateTimeImmutable('now', $tz);
   $chkDate = $date ?: $now->format('Y-m-d');
@@ -225,6 +228,27 @@ function calculate_room_live_status(int $roomId, ?string $date = null, ?string $
   }
   if ($cleaning) return 'CLEANING';
   if ($reserved) return 'RESERVED';
+
+  if ($includeUpcoming) {
+    $upcomingAssignment = q1("SELECT 1 AS found
+                               FROM appointment_room_assignments a
+                               JOIN bookings b ON b.id = a.booking_id
+                               WHERE a.room_id = ? AND a.assigned_date > ? AND a.status = 'ASSIGNED'
+                                 AND b.status IN ('PENDING','CONFIRMED','IN_PROGRESS') AND b.archived = 0
+                               LIMIT 1", [$roomId, $chkDate]);
+    if ($upcomingAssignment) return 'RESERVED';
+
+    $upcomingLegacyBooking = q1("SELECT 1 AS found
+                                 FROM bookings b
+                                 WHERE b.room_id = ? AND b.preferred_date > ? AND b.archived = 0
+                                   AND b.status IN ('PENDING','CONFIRMED','IN_PROGRESS')
+                                   AND NOT EXISTS (
+                                     SELECT 1 FROM appointment_room_assignments a
+                                     WHERE a.booking_id = b.id AND a.status = 'ASSIGNED'
+                                   )
+                                 LIMIT 1", [$room['room_code'], $chkDate]);
+    if ($upcomingLegacyBooking) return 'RESERVED';
+  }
 
   return 'AVAILABLE';
 }
@@ -563,8 +587,13 @@ function get_therapist_by_id(int $id): ?array {
   return q1('SELECT * FROM therapists WHERE id = ?', [$id]);
 }
 
+function next_therapist_employee_code(): string {
+  $row = q1("SELECT MAX(CAST(SUBSTRING(employee_code, 4) AS UNSIGNED)) AS last_code
+             FROM therapists WHERE employee_code REGEXP '^TH-[0-9]+$'");
+  return 'TH-' . str_pad((string)((int)($row['last_code'] ?? 0) + 1), 3, '0', STR_PAD_LEFT);
+}
+
 function save_therapist(array $d, ?int $id = null): array {
-  $code = strtoupper(trim(clean_name($d['employee_code'] ?? $d['code'] ?? '')));
   $name = trim(clean_name($d['full_name'] ?? $d['name'] ?? ''));
   $phone = trim($d['contact_number'] ?? $d['phone'] ?? '');
   $email = norm_email($d['email'] ?? '');
@@ -573,33 +602,38 @@ function save_therapist(array $d, ?int $id = null): array {
   $availStatus = in_array($d['availability_status'] ?? $d['avail'] ?? 'AVAILABLE', ['AVAILABLE', 'ON_BREAK', 'OFF_DUTY', 'ON_LEAVE', 'INACTIVE'], true) ? ($d['availability_status'] ?? $d['avail']) : 'AVAILABLE';
   $notes = clean_text($d['notes'] ?? '', 500);
 
-  if ($code === '') fail('Please enter an employee code (e.g. TH-001).', 400);
   if ($name === '') fail('Please enter therapist full name.', 400);
   if ($phone !== '') {
     if (!is_phone($phone)) fail('Phone number must contain 11 digits (09…) or 12 digits (639…).', 400);
     $phone = format_phone($phone);
   }
 
-  $dup = q1('SELECT id FROM therapists WHERE employee_code = ?' . ($id ? ' AND id <> ?' : ''), $id ? [$code, $id] : [$code]);
-  if ($dup) fail("A therapist with employee code '$code' already exists.", 409);
-
   if ($id) {
-    run('UPDATE therapists SET employee_code=?, full_name=?, contact_number=?, email=?, specialization=?, employment_status=?, availability_status=?, notes=? WHERE id=?',
-      [$code, $name, $phone, $email, $spec, $empStatus, $availStatus, $notes, $id]);
+    if (!get_therapist_by_id($id)) fail('Therapist not found.', 404);
+    run('UPDATE therapists SET full_name=?, contact_number=?, email=?, specialization=?, employment_status=?, availability_status=?, notes=? WHERE id=?',
+      [$name, $phone, $email, $spec, $empStatus, $availStatus, $notes, $id]);
     return get_therapist_by_id($id);
   } else {
-    run('INSERT INTO therapists (employee_code, full_name, contact_number, email, specialization, employment_status, availability_status, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [$code, $name, $phone, $email, $spec, $empStatus, $availStatus, $notes]);
-    $tid = last_id();
-    // Initialize default Mon-Sun 13:00-21:00 schedule
-    for ($i = 0; $i <= 6; $i++) {
-      run('INSERT INTO therapist_schedules (therapist_id, day_of_week, shift_start, shift_end, is_working_day) VALUES (?, ?, ?, ?, ?)',
-        [$tid, $i, '13:00', '21:00', 1]);
+    $lockName = 'bv_th_code_' . substr(sha(cfg('DB_NAME')), 0, 32);
+    $lock = q1('SELECT GET_LOCK(?, 5) AS acquired', [$lockName]);
+    if (!$lock || (int)$lock['acquired'] !== 1) fail('Therapist codes are being assigned. Please try again.', 503);
+    try {
+      return tx(function () use ($name, $phone, $email, $spec, $empStatus, $availStatus, $notes) {
+        $code = next_therapist_employee_code();
+        run('INSERT INTO therapists (employee_code, full_name, contact_number, email, specialization, employment_status, availability_status, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          [$code, $name, $phone, $email, $spec, $empStatus, $availStatus, $notes]);
+        $tid = last_id();
+        for ($i = 0; $i <= 6; $i++) {
+          run('INSERT INTO therapist_schedules (therapist_id, day_of_week, shift_start, shift_end, is_working_day) VALUES (?, ?, ?, ?, ?)',
+            [$tid, $i, '13:00', '21:00', 1]);
+        }
+        run('INSERT INTO therapist_breaks (therapist_id, break_date, start_time, end_time, break_type, notes) VALUES (?, NULL, ?, ?, ?, ?)',
+          [$tid, '17:00', '17:30', 'Meal Break', 'Daily dinner break']);
+        return get_therapist_by_id($tid);
+      });
+    } finally {
+      q1('SELECT RELEASE_LOCK(?) AS released', [$lockName]);
     }
-    // Default meal break 17:00-17:30
-    run('INSERT INTO therapist_breaks (therapist_id, break_date, start_time, end_time, break_type, notes) VALUES (?, NULL, ?, ?, ?, ?)',
-      [$tid, '17:00', '17:30', 'Meal Break', 'Daily dinner break']);
-    return get_therapist_by_id($tid);
   }
 }
 
@@ -860,34 +894,52 @@ function ensure_booking_room(array $bk, string $assignedBy = 'Admin', string $re
 /**
  * Assigns an appointment to an eligible therapist.
  */
-function assign_appointment_therapist(int $bookingId, int $therapistId, string $adminName = 'Admin'): array {
+function assign_appointment_therapist(int $bookingId, array $therapistIds, string $adminName = 'Admin'): array {
   $bk = q1('SELECT * FROM bookings WHERE id = ?', [$bookingId]);
   if (!$bk) fail('Booking not found.', 404);
   $dur = service_minutes($bk['service'], $bk['duration']) ?: 60;
+  $guestCount = max(1, (int)($bk['guests'] ?? 1));
 
-  $th = get_therapist_by_id($therapistId);
-  if (!$th) fail('Therapist not found.', 404);
-
-  // Validate therapist availability
-  $chk = is_therapist_available($therapistId, $bk['preferred_date'], $bk['time'], $dur, $bk['service'], $bookingId);
-  if (!$chk['ok']) {
-    fail($chk['error'], 409, ['code' => $chk['code']]);
+  $normalizedIds = [];
+  foreach ($therapistIds as $id) {
+    if ((!is_int($id) && !is_string($id)) || !ctype_digit((string)$id) || (int)$id < 1) {
+      fail('Select valid therapists for this booking.', 400, ['code' => 'invalid_therapist']);
+    }
+    $normalizedIds[] = (int)$id;
+  }
+  if (count($normalizedIds) !== $guestCount) {
+    fail("Select exactly one therapist for each guest ($guestCount required).", 400, ['code' => 'therapist_count_mismatch']);
+  }
+  if (count(array_unique($normalizedIds)) !== count($normalizedIds)) {
+    fail('Each guest must have a different therapist.', 400, ['code' => 'duplicate_therapist']);
   }
 
   $s = hm_to_min($bk['time']);
   $e = $s + $dur;
   $endTime = min_to_hm($e);
+  return with_day_lock($bk['preferred_date'], function () use ($bk, $bookingId, $normalizedIds, $adminName, $endTime, $dur) {
+    $therapists = [];
+    foreach ($normalizedIds as $therapistId) {
+      $th = get_therapist_by_id($therapistId);
+      if (!$th) fail('Therapist not found.', 404);
+      $chk = is_therapist_available($therapistId, $bk['preferred_date'], $bk['time'], $dur, $bk['service'], $bookingId);
+      if (!$chk['ok']) fail($chk['error'], 409, ['code' => $chk['code']]);
+      $therapists[] = $th;
+    }
 
-  run("UPDATE appointment_therapist_assignments SET status = 'RELEASED' WHERE booking_id = ? AND status = 'ASSIGNED'", [$bookingId]);
-  run('INSERT INTO appointment_therapist_assignments (booking_id, therapist_id, assigned_date, start_time, end_time, status, assigned_by) 
-       VALUES (?, ?, ?, ?, ?, ?, ?)',
-       [$bookingId, $therapistId, $bk['preferred_date'], $bk['time'], $endTime, 'ASSIGNED', $adminName]);
-
-  run('UPDATE bookings SET therapist_id = ? WHERE id = ?', [$therapistId, $bookingId]);
-
-  admin_log(admin_actor(), 'Therapist assigned', bk_ref($bk), "Assigned therapist {$th['full_name']} ({$th['employee_code']}) for {$bk['preferred_date']} {$bk['time']}-{$endTime}", $adminName);
-
-  return ['ok' => true, 'therapist' => $th];
+    return tx(function () use ($bk, $bookingId, $normalizedIds, $therapists, $adminName, $endTime) {
+      run("UPDATE appointment_therapist_assignments SET status = 'RELEASED' WHERE booking_id = ? AND status = 'ASSIGNED'", [$bookingId]);
+      foreach ($normalizedIds as $therapistId) {
+        run('INSERT INTO appointment_therapist_assignments (booking_id, therapist_id, assigned_date, start_time, end_time, status, assigned_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [$bookingId, $therapistId, $bk['preferred_date'], $bk['time'], $endTime, 'ASSIGNED', $adminName]);
+      }
+      run('UPDATE bookings SET therapist_id = ? WHERE id = ?', [$normalizedIds[0], $bookingId]);
+      $names = implode(', ', array_map(fn($th) => $th['full_name'], $therapists));
+      admin_log(admin_actor(), 'Therapists assigned', bk_ref($bk), "Assigned $names for {$bk['preferred_date']} {$bk['time']}-{$endTime}", $adminName);
+      return ['ok' => true, 'therapists' => $therapists];
+    });
+  });
 }
 
 /**
@@ -896,6 +948,7 @@ function assign_appointment_therapist(int $bookingId, int $therapistId, string $
 function release_booking_resources(int $bookingId, string $adminName = 'Admin'): void {
   run("UPDATE appointment_room_assignments SET status = 'RELEASED' WHERE booking_id = ? AND status = 'ASSIGNED'", [$bookingId]);
   run("UPDATE appointment_therapist_assignments SET status = 'RELEASED' WHERE booking_id = ? AND status = 'ASSIGNED'", [$bookingId]);
+  run('UPDATE bookings SET therapist_id=NULL WHERE id=?', [$bookingId]);
   // A cleaning that will never happen is CANCELLED, not "completed". Databases that have not been migrated yet
   // (no CANCELLED value) keep the old behaviour.
   if (in_array('CANCELLED', cleaning_status_values(), true)) {

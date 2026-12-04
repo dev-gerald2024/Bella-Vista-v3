@@ -493,6 +493,10 @@ td.a .btn {
   border-radius: 2px;
   background: var(--cr);
 }
+.pill.reserved {
+  background: #f0e3c0;
+  color: #6b5420;
+}
 .pill.pending {
   background: #f1e2bd;
 }
@@ -505,6 +509,10 @@ td.a .btn {
 .pill.no-show,
 .pill.inactive {
   background: #ecd3cf;
+}
+.pill.overdue {
+  background: #fce8e6;
+  color: #b42318;
 }
 .empty {
   padding: 40px 20px;
@@ -652,6 +660,11 @@ ul.l li small {
   color: #b45309;
   border: 1px solid #fde68a;
 }
+.badge.OVERDUE {
+  background: #fce8e6;
+  border: 1px solid #f4b4ae;
+  color: #b42318;
+}
 .badge.PARTIALLY_PAID {
   background: #eff6ff;
   color: #1d4ed8;
@@ -704,6 +717,38 @@ dialog::backdrop {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
   box-shadow: 0 0 0 3px rgba(197, 164, 109, 0.3);
+}
+.spec-list {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--field);
+  border-radius: 2px;
+  padding: 8px 10px;
+  background: #fff;
+}
+.spec-list .spec-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.spec-list .spec-option input {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--gold);
+}
+.spec-list .spec-option input:disabled {
+  cursor: not-allowed;
+}
+.spec-list .spec-divider {
+  border-top: 1px solid var(--field);
+  margin: 5px 0;
+}
+.spec-list small {
+  color: var(--muted);
 }
 .dr {
   display: flex;
@@ -1083,6 +1128,7 @@ html[data-theme="dark"] ul.l li{border-bottom-color:rgba(197,164,109,.14)}
 html[data-theme="dark"] .tw{background:var(--surface)}
 html[data-theme="dark"] .f input,html[data-theme="dark"] .f select,html[data-theme="dark"] .f textarea,html[data-theme="dark"] .pr-ex input,
 html[data-theme="dark"] dialog input,html[data-theme="dark"] dialog select,html[data-theme="dark"] dialog textarea{background:var(--surface-2);border-color:var(--field);color:var(--ink)}
+html[data-theme="dark"] .spec-list{background:var(--surface-2);border-color:var(--field);color:var(--ink)}
 html[data-theme="dark"] .pg select,html[data-theme="dark"] .tools .gq,html[data-theme="dark"] .tools select{border-color:var(--field)}
 html[data-theme="dark"] dialog{background:var(--surface);color:var(--ink);border-color:var(--edge)}
 html[data-theme="dark"] dialog::backdrop{background:rgba(0,0,0,.6)}
@@ -1093,9 +1139,9 @@ html[data-theme="dark"] .btn.s{border-color:rgba(197,164,109,.4);color:var(--for
 html[data-theme="dark"] .btn.d:hover{background:#8a2f2f;border-color:#8a2f2f;color:#fff}
 html[data-theme="dark"] .mi{color:var(--ink)}
 html[data-theme="dark"] .mi:hover{background:var(--cr)}
-html[data-theme="dark"] .pill.pending,html[data-theme="dark"] .pill.scheduled,html[data-theme="dark"] .pill.in_progress{background:#3d3418;color:#f0d99a}
+html[data-theme="dark"] .pill.pending,html[data-theme="dark"] .pill.reserved,html[data-theme="dark"] .pill.scheduled,html[data-theme="dark"] .pill.in_progress{background:#3d3418;color:#f0d99a}
 html[data-theme="dark"] .pill.confirmed,html[data-theme="dark"] .pill.completed{background:#1f3a2b;color:#bfe3c9}
-html[data-theme="dark"] .pill.cancelled,html[data-theme="dark"] .pill.no-show,html[data-theme="dark"] .pill.inactive,html[data-theme="dark"] .pill.rejected{background:#442423;color:#f1b9b4}
+html[data-theme="dark"] .pill.cancelled,html[data-theme="dark"] .pill.no-show,html[data-theme="dark"] .pill.inactive,html[data-theme="dark"] .pill.rejected,html[data-theme="dark"] .pill.overdue{background:#442423;color:#f1b9b4}
 html[data-theme="dark"] .cal .i{background:#3d3418;color:#f0d99a}
 html[data-theme="dark"] .cal .i.completed{background:#1f3a2b;color:#bfe3c9}
 html[data-theme="dark"] .cal .i.no-show{background:#442423;color:#f1b9b4}

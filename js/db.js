@@ -77,7 +77,7 @@ const DB=(()=>{
   addTherapistBreak:(id,d)=>W("/api/admin/therapists/"+encodeURIComponent(id)+"/breaks",d),
   addTherapistLeave:(id,d)=>W("/api/admin/therapists/"+encodeURIComponent(id)+"/leaves",d),
   assignRoom:(bkId,roomId,reason)=>W("/api/admin/bookings/"+encodeURIComponent(bkId)+"/assign-room",{roomId,reason:reason||""}),
-  assignTherapist:(bkId,therapistId)=>W("/api/admin/bookings/"+encodeURIComponent(bkId)+"/assign-therapist",{therapistId}),
+  assignTherapist:(bkId,therapistIds)=>W("/api/admin/bookings/"+encodeURIComponent(bkId)+"/assign-therapist",{therapistIds}),
   setCleaningStatus:(id,status,cleanedBy,notes)=>W("/api/admin/cleanings/"+encodeURIComponent(id)+"/status",{status,cleanedBy,notes}),
   /* ---- Phase 6.0 admin writes ---- */
   getAdminReceipt:async txnId=>await Auth.api("/api/admin/transactions/"+encodeURIComponent(txnId)+"/receipt",null,"GET"),

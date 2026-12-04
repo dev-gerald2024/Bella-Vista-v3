@@ -211,8 +211,9 @@ function bcard(b, i, isFeatured = false) {
   const a = up(b);
   const fin = getBookingFinancials(b);
   const pst = fin.paymentStatus;
+  const paymentLabel = b.isOverdue ? "OVERDUE" : pst.replace(/_/g, " ");
   const pendingStatusLabel = `${fin.pendingPaymentStatus.replace(/_/g, " ")} (${fin.pendingPaymentMethod?esc(fin.pendingPaymentMethod.toUpperCase())+" PENDING":"PAYMENT PENDING"})`;
-  const pbadge = `<span class="badge ${fin.hasPendingPayment?"PENDING":pst}" style="margin-left:6px">${fin.hasPendingPayment?pendingStatusLabel:pst.replace(/_/g, " ")}</span>`;
+  const pbadge = `<span class="badge ${b.isOverdue?"OVERDUE":fin.hasPendingPayment?"PENDING":pst}" style="margin-left:6px">${b.isOverdue?paymentLabel:fin.hasPendingPayment?pendingStatusLabel:paymentLabel}</span>`;
   const canPay = fin.canPay;
   const payBtnText = (pst === "UNPAID") ? "Pay Downpayment" : "Pay Balance";
 
@@ -868,7 +869,7 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
     <dt>Duration</dt><dd>${bk.duration ? esc(bk.duration) + " min" : "—"}</dd>
     <dt>Guests</dt><dd>${bk.guests || 1}</dd>
     <dt>Total Price</dt><dd><b>${price(bk)}</b></dd>
-    <dt>Payment Status</dt><dd><span class="badge ${fin.hasPendingPayment?"PENDING":fin.paymentStatus}">${fin.hasPendingPayment?pendingStatusLabel:fin.paymentStatus.replace(/_/g, " ")}</span></dd>
+    <dt>Payment Status</dt><dd><span class="badge ${bk.isOverdue?"OVERDUE":fin.hasPendingPayment?"PENDING":fin.paymentStatus}">${bk.isOverdue?"OVERDUE":fin.hasPendingPayment?pendingStatusLabel:fin.paymentStatus.replace(/_/g, " ")}</span></dd>
     <dt>Amount Paid</dt><dd><b>${peso(fin.totalPaid)}</b></dd>
     ${fin.hasPendingPayment?`<dt>Pending payment</dt><dd><b>${peso(fin.pendingAmount)}</b>${fin.pendingPaymentMethod?` via ${esc(fin.pendingPaymentMethod)}`:""} — awaiting spa confirmation</dd>`:""}
   `;

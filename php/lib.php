@@ -71,6 +71,11 @@ final class BookingLock {
   public function __construct(private string $name) {}
   public function __destruct() { try { q1('SELECT RELEASE_LOCK(?) AS r', [$this->name]); } catch (Throwable $e) {} }
 }
+function try_booking_lock(int $bookingId): ?BookingLock {
+  $name = 'bv_' . substr(sha(cfg('DB_NAME') . ':b:' . $bookingId), 0, 40);
+  $r = q1('SELECT GET_LOCK(?, 0) AS l', [$name]);
+  return $r && (int)$r['l'] === 1 ? new BookingLock($name) : null;
+}
 function booking_lock(int $bookingId, int $waitSeconds = 10): BookingLock {
   $name = 'bv_' . substr(sha(cfg('DB_NAME') . ':b:' . $bookingId), 0, 40);
   $r = q1('SELECT GET_LOCK(?, ?) AS l', [$name, $waitSeconds]);
@@ -167,7 +172,7 @@ function validate_24h_policy(string $date, string $time): array {
 /* ---------- status transitions (Part 9) ---------- */
 const VALID_STATUSES = ['PENDING', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'NO-SHOW', 'REJECTED'];
 
-function validate_status_transition(string $old, string $new, bool $isAdmin = false, ?string $date = null, ?string $time = null, ?string $paymentStatus = null, $therapistId = null): ?string {
+function validate_status_transition(string $old, string $new, bool $isAdmin = false, ?string $date = null, ?string $time = null, ?string $paymentStatus = null, $therapistId = null, ?int $bookingId = null, int $guestCount = 1): ?string {
   if (!in_array($new, VALID_STATUSES, true)) {
     return "Invalid status '$new'.";
   }
@@ -191,8 +196,18 @@ function validate_status_transition(string $old, string $new, bool $isAdmin = fa
     return "Cannot transition status from $old to $new.";
   }
 
-  if ($new === 'IN_PROGRESS' && empty($therapistId)) {
-    return 'Cannot start treatment: no therapist has been assigned to this booking yet. Please assign a therapist first.';
+  if ($new === 'IN_PROGRESS') {
+    $assignmentCounts = $bookingId
+      ? q1("SELECT COUNT(*) AS total,COALESCE(SUM(a.status = 'ASSIGNED' AND t.employment_status = 'ACTIVE'),0) AS assigned
+            FROM appointment_therapist_assignments a JOIN therapists t ON t.id=a.therapist_id WHERE a.booking_id=?", [$bookingId])
+      : null;
+    $assignedCount = $assignmentCounts && (int)$assignmentCounts['total'] > 0
+      ? (int)$assignmentCounts['assigned']
+      : (!empty($therapistId) ? 1 : 0);
+    $requiredCount = max(1, $guestCount);
+    if ($assignedCount < $requiredCount) {
+      return "Cannot start treatment: assign one therapist for each of the $requiredCount guests first.";
+    }
   }
 
   // Treatment can start once partially paid, but it can only be completed once fully paid.

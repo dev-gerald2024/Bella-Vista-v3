@@ -696,12 +696,13 @@ USE `bellavista`;
 --   * 3 room categories : SINGLE, COUPLES, FAMILY
 --   * 7 physical rooms  : SR-1..SR-3, CS-1..CS-2, FL-1..FL-2
 --   * 3 packages        : PKG-SR, PKG-CS, PKG-FL
---   * 4 sample therapists TH-001..TH-004 (Mon-Sun, 13:00-21:00, 17:00 meal break)
+--   * 4 sample therapists TH-001..TH-004 and 3 demo-only Body Massage placeholders
 --   * default payment settings
 --
 -- The therapists are SAMPLE records for sample use. Replace the names,
 -- contact details and specializations from Admin > Spa Operations > Therapists.
--- All four are set to specialization 'ALL' so any booking can be assigned.
+-- The four sample therapists are set to specialization 'ALL'. Three clearly
+-- labeled demo placeholders are included for testing group-booking staffing.
 -- ============================================================================
 
 SET NAMES utf8mb4;
@@ -745,7 +746,10 @@ VALUES
   ('TH-001', 'Ana Cruz',        '', '', 'ALL', 'ACTIVE', 'AVAILABLE', 'Sample record'),
   ('TH-002', 'Mark David',      '', '', 'ALL', 'ACTIVE', 'AVAILABLE', 'Sample record'),
   ('TH-003', 'Elena Bautista',  '', '', 'ALL', 'ACTIVE', 'AVAILABLE', 'Sample record'),
-  ('TH-004', 'Grace Lim',       '', '', 'ALL', 'ACTIVE', 'AVAILABLE', 'Sample record')
+  ('TH-004', 'Grace Lim',       '', '', 'ALL', 'ACTIVE', 'AVAILABLE', 'Sample record'),
+  ('DEMO-TH-001', 'Demo Therapist 1', '', '', 'Body Massage', 'ACTIVE', 'AVAILABLE', 'TEST DATA ONLY; placeholder, not a real therapist.'),
+  ('DEMO-TH-002', 'Demo Therapist 2', '', '', 'Body Massage', 'ACTIVE', 'AVAILABLE', 'TEST DATA ONLY; placeholder, not a real therapist.'),
+  ('DEMO-TH-003', 'Demo Therapist 3', '', '', 'Body Massage', 'ACTIVE', 'AVAILABLE', 'TEST DATA ONLY; placeholder, not a real therapist.')
 ON DUPLICATE KEY UPDATE employee_code = employee_code;
 
 -- Weekly shifts: every day (0 = Sunday ... 6 = Saturday), 13:00-21:00.
@@ -755,7 +759,7 @@ SELECT t.id, d.n, '13:00', '21:00', 1
 FROM therapists t
 JOIN (SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3
       UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6) d
-WHERE t.employee_code IN ('TH-001','TH-002','TH-003','TH-004')
+WHERE t.employee_code IN ('TH-001','TH-002','TH-003','TH-004','DEMO-TH-001','DEMO-TH-002','DEMO-TH-003')
 ON DUPLICATE KEY UPDATE therapist_id = therapist_schedules.therapist_id;
 
 -- Daily meal break 17:00-17:30. therapist_breaks has no unique key,
@@ -763,7 +767,7 @@ ON DUPLICATE KEY UPDATE therapist_id = therapist_schedules.therapist_id;
 INSERT INTO therapist_breaks (therapist_id, break_date, start_time, end_time, break_type, notes)
 SELECT t.id, NULL, '17:00', '17:30', 'Meal Break', 'Daily dinner break'
 FROM therapists t
-WHERE t.employee_code IN ('TH-001','TH-002','TH-003','TH-004')
+WHERE t.employee_code IN ('TH-001','TH-002','TH-003','TH-004','DEMO-TH-001','DEMO-TH-002','DEMO-TH-003')
   AND NOT EXISTS (
     SELECT 1 FROM therapist_breaks b
     WHERE b.therapist_id = t.id AND b.break_date IS NULL

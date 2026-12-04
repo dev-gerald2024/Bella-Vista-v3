@@ -337,11 +337,15 @@ if ($path === '/admin' || strpos($path, '/admin/') === 0) {
   if (preg_match('#^/admin/bookings/([^/]+)/assign-therapist$#D', $path, $m) && $method === 'POST') {
     $bid = parse_ref(urldecode($m[1]), 'BK');
     if (!$bid) fail('Invalid booking ID.', 400);
-    $thId = (int)($body['therapistId'] ?? 0);
-    if (!$thId) fail('Please select a valid therapist.', 400);
+    $therapistIds = $body['therapistIds'] ?? null;
+    if (!is_array($therapistIds)) {
+      $legacyId = (int)($body['therapistId'] ?? 0);
+      $therapistIds = $legacyId > 0 ? [$legacyId] : [];
+    }
+    if (!$therapistIds) fail('Please select a therapist for each guest.', 400);
     $admin = admin_actor();
     $adminName = admin_display_name();
-    $res = assign_appointment_therapist($bid, $thId, $adminName);
+    $res = assign_appointment_therapist($bid, $therapistIds, $adminName);
     admin_done(['assignment' => $res]);
   }
 
