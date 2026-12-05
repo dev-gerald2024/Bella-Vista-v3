@@ -18,8 +18,40 @@ const Auth=(()=>{
    return{ok:false,status:0,data:{error:"We could not reach the account service. Please try again in a moment."}}
   }
  }
- let meP=null;const me=()=>meP||(meP=api("/api/auth/me").then(r=>r.ok?r.data:{authenticated:false,offline:true}));
+ let meP=null,turnstileScriptP=null;const me=()=>meP||(meP=api("/api/auth/me").then(r=>r.ok?r.data:{authenticated:false,offline:true}));
  const reset=()=>{meP=null};
+ function loadTurnstile(){
+  if(window.turnstile)return Promise.resolve();
+  if(!turnstileScriptP)turnstileScriptP=new Promise((resolve,reject)=>{
+   const script=document.createElement("script");script.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";script.async=true;script.defer=true;
+   const timeout=setTimeout(()=>reject(new Error("Turnstile loading timed out.")),10000);
+   script.onload=()=>{clearTimeout(timeout);window.turnstile?resolve():reject(new Error("Turnstile did not initialize."))};
+   script.onerror=()=>{clearTimeout(timeout);reject(new Error("Turnstile could not be loaded."))};
+   document.head.appendChild(script);
+  });
+  return turnstileScriptP
+ }
+ async function setupTurnstile(form,boxId,widgetId,action,config){
+  const box=document.getElementById(boxId),container=document.getElementById(widgetId);
+  if(!box||!container||!config||!config.enabled)return{required:false,getToken:()=>"",reset:()=>{},setMessage:()=>{}};
+  box.hidden=false;
+  const message=box.querySelector(".turnstile-message"),submit=form.querySelector('button[type="submit"]');
+  let token="",id=null;
+  const setMessage=text=>{if(message)message.textContent=text};
+  const state={required:true,getToken:()=>token,setMessage,reset:()=>{token="";if(id!==null&&window.turnstile)window.turnstile.reset(id)}};
+  if(!config.ready||!config.siteKey){
+   setMessage("Security verification is not configured. Please contact the site administrator.");submit.disabled=true;
+   state.unavailable=true;return state
+  }
+  try{
+   await loadTurnstile();
+   id=window.turnstile.render(container,{sitekey:config.siteKey,action,callback:value=>{token=value;setMessage("")},"expired-callback":()=>{token="";setMessage("The security check expired. Please complete it again.")},"error-callback":()=>{token="";setMessage("The security check could not be loaded. Please try again.")}});
+  }catch{
+   setMessage("Security verification is temporarily unavailable. Please reload and try again.");submit.disabled=true;
+   state.unavailable=true
+  }
+  return state
+ }
  /* mirrors the server rules for instant feedback; the server is the real check */
  const GMAIL=/^[A-Za-z0-9._%+-]+@gmail\.com$/i;
  const REQS=[["len","8+ chars","at least 8 characters",p=>p.length>=8],["up","Upper","an uppercase letter",p=>/[A-Z]/.test(p)],["lo","Lower","a lowercase letter",p=>/[a-z]/.test(p)],["num","Number","a number",p=>/\d/.test(p)],["sp","Symbol","a special character",p=>/[^A-Za-z0-9\s]/.test(p)]];
@@ -136,19 +168,33 @@ const Auth=(()=>{
   const L=$("#loginForm"),R=$("#registerForm"),F=$("#forgotForm"),X=$("#resetForm"),V=$("#verifyBox"),Ac=$("#accountBox");
   if(s.offline&&(L||R||F||X)){const f=L||R||F||X;banner(f,"The account service is not available right now. Please try again shortly.","aerr")}
   if(s.authenticated&&(L||R)&&!(L&&/token=[a-f0-9]{64}/.test(location.hash))){location.replace(safeNext()||"account.html");return}
+  const loginCaptcha=L?await setupTurnstile(L,"loginCaptcha","loginTurnstile","login",s.turnstile):null;
+  const registerCaptcha=R?await setupTurnstile(R,"registerCaptcha","registerTurnstile","register",s.turnstile):null;
   const lk=$("[data-to-register]");if(lk)lk.href=withQuery("register.html");const ll=$("[data-to-login]");if(ll)ll.href=withQuery("login.html");
 
   if(L){const em=$("#email"),pw=$("#password");
    L.addEventListener("submit",async e=>{e.preventDefault();banner(L,"","");
     const eOk=GMAIL.test(em.value.trim());mark("email",eOk?"":"Please enter a valid Gmail address.");mark("password",pw.value?"":"Please enter your password.");
-    if(!eOk||!pw.value){focusBad(L);return}const b=$("#go");busy(b,true,"Signing in...");
-    const r=await api("/api/auth/login",{email:em.value,password:pw.value});busy(b,false);
+    if(!eOk||!pw.value){focusBad(L);return}
+    if(loginCaptcha?.unavailable){banner(L,"Security verification is temporarily unavailable. Please try again later.","aerr");return}
+    const turnstileToken=loginCaptcha?.getToken()||"";
+    if(loginCaptcha?.required&&!turnstileToken){loginCaptcha.setMessage("Please complete the security check.");return}
+    const b=$("#go"),payload={email:em.value,password:pw.value};if(loginCaptcha?.required)payload.turnstileToken=turnstileToken;busy(b,true,"Signing in...");
+    const r=await api("/api/auth/login",payload);busy(b,false);if(loginCaptcha?.required){loginCaptcha.reset();loginCaptcha.setMessage("")}
     if(r.ok){
       if(window.Notice&&Notice.toast)Notice.toast("success","Login successful");
       try{r.data.user&&r.data.user.weakPassword?sessionStorage.setItem("bvweak","1"):sessionStorage.removeItem("bvweak")}catch{}
       reset();
       location.href=safeNext()||(r.data.user&&r.data.user.isAdmin?"admin.html":"account.html");
     }else{
+      if(r.data.code==="email_not_verified"){
+        pw.value="";
+        const detail=r.data.verificationSent
+          ?"A fresh verification link was sent to your Gmail. Check your inbox and spam folder before logging in."
+          :"We could not send a verification link. Check the server's Gmail SMTP configuration, then try logging in again.";
+        banner(L,detail,"aerr");
+        return;
+      }
       if(r.data.field==="email"||(r.data.error&&r.data.error.includes("Email not found"))){
         mark("email",r.data.error||"Email not found");
         em.focus();
@@ -169,11 +215,21 @@ const Auth=(()=>{
     const name=$("#fullName").value.trim(),ev=em.value.trim(),pe=pwErr(pwEl.value);
     mark("fullName",name?"":"Please enter your full name.");mark("email",GMAIL.test(ev)?"":"Please enter a valid Gmail address.");mark("password",pe||"");mark("confirmPassword",cf.value===pwEl.value?"":"Passwords do not match.");
     if(!name||!GMAIL.test(ev)||pe||cf.value!==pwEl.value){focusBad(R);return}
-    const b=$("#go");busy(b,true,"Creating account...");
-    const r=await api("/api/auth/register",{fullName:name,email:ev,password:pwEl.value,confirmPassword:cf.value});busy(b,false);
+    if(registerCaptcha?.unavailable){banner(R,"Security verification is temporarily unavailable. Please try again later.","aerr");return}
+    const turnstileToken=registerCaptcha?.getToken()||"";
+    if(registerCaptcha?.required&&!turnstileToken){registerCaptcha.setMessage("Please complete the security check.");return}
+    const b=$("#go"),payload={fullName:name,email:ev,password:pwEl.value,confirmPassword:cf.value};if(registerCaptcha?.required)payload.turnstileToken=turnstileToken;busy(b,true,"Creating account...");
+    const r=await api("/api/auth/register",payload);busy(b,false);if(registerCaptcha?.required){registerCaptcha.reset();registerCaptcha.setMessage("")}
     if(!r.ok){if(r.data.field){mark(r.data.field,r.data.error);focusBad(R)}else banner(R,r.data.error||"Something went wrong.","aerr");return}
-    if(window.Notice&&Notice.toast)Notice.toast("success","Account created successfully");
-    reset();if(r.data.needsVerification){R.hidden=true;$("#regDone").hidden=false}else location.href=safeNext()||"account.html"})}
+    if(window.Notice&&Notice.toast)Notice.toast("success",r.data.needsVerification?"Account created; verification required":"Account created successfully");
+    reset();if(r.data.needsVerification){
+     R.hidden=true;
+     const done=$("#regDone"),message=$("#regDoneMessage");
+     message.textContent=!r.data.verificationSent
+       ?"Your account was created, but we could not send the verification link. Check the Gmail SMTP settings, then try logging in again to request a fresh link."
+       :"We sent a verification link to your Gmail. Check your inbox and spam folder, then verify before logging in.";
+     done.hidden=false;
+    }else location.href=safeNext()||"account.html"})}
 
   if(L&&$("#pwdlg")){ /* login page: forgot-password + new-password popup */
    const D=$("#pwdlg"),views=D.querySelectorAll("[data-v]"),FG=$("#dfForm"),RS=$("#dnForm");

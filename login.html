@@ -33,6 +33,10 @@
               </div>
               <div data-pw="password" data-label="Password" data-ac="current-password" data-ph="Enter password here"></div>
               <a class="forgot" href="forgot.html">Forgot password?</a>
+              <div class="turnstile-box" id="loginCaptcha" hidden>
+                <div id="loginTurnstile"></div>
+                <p class="turnstile-message" role="status" aria-live="polite"></p>
+              </div>
               <button class="btn" type="submit" id="go">Login</button>
             </form>
             <p class="alinks">

@@ -17,6 +17,10 @@ $config = [
   'TRUST_PROXY'   => false,   // true only when HTTPS is terminated by a reverse proxy in front of PHP
   'COOKIE_SECURE' => false,   // force Secure cookies even when PRODUCTION is false
   'TIMEZONE'      => 'Asia/Manila',   // official timezone for Bella Vista Oasis Spa
+  'TURNSTILE_SITE_KEY' => '',
+  'TURNSTILE_SECRET_KEY' => '',
+  'TURNSTILE_HOSTNAME' => '', // required in production; exact hostname allowed by the Turnstile widget
+  'TURNSTILE_TEST_MODE' => false, // local only; permits Cloudflare's documented dummy responses without action/hostname fields
 
   /* ---- official operating hours (Part 2 & Part 3) ----
      Monday–Sunday: 1:00 PM to 9:00 PM (13:00 to 21:00).
@@ -113,18 +117,18 @@ $config = [
   'FORFEIT_LATE_CANCELLATION'  => true, // late cancellations (< 24h) forfeit downpayment
   'DEMO_DISCLAIMER_TEXT'       => '',
 
-  /* ---- email (verification + password reset). Leave SMTP_URL empty to run without email. ---- */
+  /* ---- email (verification + password reset). SMTP_URL is required for account verification. ---- */
   /* Rate limiting (login, registration, password reset) stores counters in data/ratelimit.
      If no folder is writable those actions are refused with a clear message instead of silently losing protection.
      RATE_LIMIT_FAIL_OPEN => true lets them continue anyway (only for local testing, knowingly). RATE_LIMIT_DIR => '' uses the defaults. */
   'RATE_LIMIT_FAIL_OPEN' => false,
   'RATE_LIMIT_DIR'       => '',
   'SMTP_URL'   => '',
-  'MAIL_FROM'  => 'Bella Vista Oasis Spa <no-reply@localhost>',
+  'MAIL_FROM'  => '',
   'NOTIFY_EMAIL' => '',
 
-  /* Local development only: with no SMTP, write emails to data/mail.log so you can copy the
-     verify / reset link out of it. Ignored when PRODUCTION is true. */
+  /* Local development only: with no SMTP, password-reset emails may be written to data/mail.log.
+     Account verification requires real SMTP delivery. Ignored when PRODUCTION is true. */
   'DEV_MAIL_TO_LOG' => true,
 
   /* Offline use: show the password-reset link on the Forgot password page when there is no email server, so a forgotten

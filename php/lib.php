@@ -12,6 +12,76 @@ const MAX_PW = 256;
 
 /* ---------- config ---------- */
 function cfg(string $k) { static $c = null; $c ??= require __DIR__ . '/config.php'; return $GLOBALS['__bv_cfg_test'][$k] ?? $c[$k] ?? null; }   // the override exists only for tests/ (set when TEST_RUNNER is defined)
+function turnstile_public_config(): array {
+  $siteKey = trim((string)cfg('TURNSTILE_SITE_KEY'));
+  $secretKey = trim((string)cfg('TURNSTILE_SECRET_KEY'));
+  $hostname = trim((string)cfg('TURNSTILE_HOSTNAME'));
+  $testMode = (bool)cfg('TURNSTILE_TEST_MODE');
+  $enabled = prod() || $siteKey !== '' || $secretKey !== '';
+  $ready = $siteKey !== '' && $secretKey !== '' && (!prod() || ($hostname !== '' && !$testMode));
+  return ['enabled' => $enabled, 'ready' => $ready, 'siteKey' => $ready ? $siteKey : ''];
+}
+function verify_turnstile(string $token, string $action): ?bool {
+  $secret = trim((string)cfg('TURNSTILE_SECRET_KEY'));
+  if (!function_exists('curl_init')) {
+    error_log('Cloudflare Turnstile verification is unavailable: PHP cURL is not enabled.');
+    return null;
+  }
+
+  $curl = curl_init('https://challenges.cloudflare.com/turnstile/v0/siteverify');
+  if ($curl === false) {
+    error_log('Cloudflare Turnstile verification could not initialize cURL.');
+    return null;
+  }
+  $configuredHost = strtolower(trim((string)cfg('TURNSTILE_HOSTNAME')));
+  if (!curl_setopt_array($curl, [
+    CURLOPT_POST => true,
+    CURLOPT_POSTFIELDS => http_build_query(['secret' => $secret, 'response' => $token]),
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_CONNECTTIMEOUT => 3,
+    CURLOPT_TIMEOUT => 8,
+    CURLOPT_SSL_VERIFYPEER => true,
+    CURLOPT_SSL_VERIFYHOST => 2,
+  ])) {
+    error_log('Cloudflare Turnstile verification could not configure cURL.');
+    curl_close($curl);
+    return null;
+  }
+  $response = curl_exec($curl);
+  $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+  $curlError = $response === false ? curl_error($curl) : '';
+  curl_close($curl);
+
+  if ($response === false || $status !== 200) {
+    error_log('Cloudflare Turnstile verification request failed' . ($status ? " (HTTP $status)" : '') . ($curlError ? ": $curlError" : '.'));
+    return null;
+  }
+  $result = json_decode($response, true);
+  if (!is_array($result)) {
+    error_log('Cloudflare Turnstile returned an invalid response.');
+    return null;
+  }
+  if (($result['success'] ?? false) !== true) return false;
+  if (!prod() && (bool)cfg('TURNSTILE_TEST_MODE')) return true;
+  if (($result['action'] ?? '') !== $action) return false;
+  if ($configuredHost !== '' && strtolower((string)($result['hostname'] ?? '')) !== $configuredHost) return false;
+  return true;
+}
+function require_turnstile(array $body, string $action): void {
+  $config = turnstile_public_config();
+  if (!$config['enabled']) return;
+  if (!$config['ready']) {
+    error_log('Cloudflare Turnstile is required but its site key, secret key, or production hostname is missing.');
+    fail('Security verification is temporarily unavailable. Please try again later.', 503);
+  }
+  $token = $body['turnstileToken'] ?? null;
+  if (!is_string($token) || $token === '' || strlen($token) > 2048) {
+    fail('Please complete the security check and try again.', 403);
+  }
+  $verified = verify_turnstile($token, $action);
+  if ($verified === null) fail('Security verification is temporarily unavailable. Please try again later.', 503);
+  if (!$verified) fail('The security check could not be verified. Please try again.', 403);
+}
 function test_passwords(): array {
   $passwords = cfg('TEST_PASSWORDS');
   if (!is_array($passwords)) return [];
@@ -245,7 +315,7 @@ function pw_error($p): ?string {
   return null;
 }
 function norm_email($e): string { return is_string($e) ? preg_replace('/@GMAIL\.COM$/iD', '@gmail.com', trim($e)) : ''; }
-function ok_email(string $e): bool { return strlen($e) <= 254 && preg_match('/^[A-Za-z0-9._%+-]+@gmail\.com$/D', $e); }
+function ok_email(string $e): bool { return strlen($e) <= 254 && filter_var($e, FILTER_VALIDATE_EMAIL) !== false && preg_match('/@gmail\.com$/iD', $e); }
 
 /* Argon2id when this PHP has it (XAMPP does); otherwise bcrypt over a SHA-256 pre-hash so long passwords are not truncated. */
 function pw_hash(string $p): string {
@@ -299,20 +369,22 @@ function start_session(int $uid, bool $admin = false): void {
   run('INSERT INTO sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)', [sha($t), $uid, ms(), ms() + $len]);
   set_session_cookie($t, intdiv($len, 1000));
 }
-function mail_enabled(): bool { return (string)cfg('SMTP_URL') !== ''; }
+function mail_enabled(): bool { return trim((string)cfg('SMTP_URL')) !== ''; }
+function email_verification_enabled(): bool { return mail_enabled(); }
 /* Offline use: with no email server the reset link is shown on the "Forgot password" page itself (no need to open data/mail.log).
    Never on a production site and never when real email is set up: showing the link to whoever types an address would let
    anyone reset any account. Switch it off with OFFLINE_RESET_ON_SCREEN => false. */
 function offline_reset_shown(): bool { return !prod() && !mail_enabled() && (bool)cfg('OFFLINE_RESET_ON_SCREEN'); }
 function mail_dev_log(): bool { return !mail_enabled() && cfg('DEV_MAIL_TO_LOG') && !prod(); }
 function admin_ok(): bool { return mail_enabled() || !prod(); }
-function is_admin_row(array $u): bool { return admin_ok() && (bool)$u['email_verified'] && ($u['role'] ?? '') === 'ADMIN'; }   // the role lives in the database, never in a config file
+function is_admin_row(array $u): bool { return admin_ok() && (!email_verification_enabled() || (bool)$u['email_verified']) && ($u['role'] ?? '') === 'ADMIN'; }   // the role lives in the database, never in a config file
 function current_user(): ?array {
   $sid = $_COOKIE[cookie_name()] ?? '';
   if (!is_string($sid) || !preg_match('/^[a-f0-9]{64}$/D', $sid)) return null;
   $r = q1('SELECT u.id,u.full_name,u.email,u.email_verified,u.phone,u.role,u.active,s.created_at AS s_created,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?', [sha($sid)]);
   if (!$r) return null;
   if (!(int)$r['active']) { run('DELETE FROM sessions WHERE token_hash=?', [sha($sid)]); return null; }   // deactivated accounts are signed out
+  if (!(int)$r['email_verified'] && email_verification_enabled()) { run('DELETE FROM sessions WHERE token_hash=?', [sha($sid)]); set_session_cookie('', 0); return null; }
   if ($r['role'] === 'ADMIN' && ms() - (int)$r['s_created'] > ADMIN_SESSION_MS) { run('DELETE FROM sessions WHERE token_hash=?', [sha($sid)]); return null; }   // an older long session of an account that became admin
   if ((int)$r['expires_at'] <= ms()) { run('DELETE FROM sessions WHERE token_hash=?', [sha($sid)]); return null; }
   return ['id' => (int)$r['id'], 'fullName' => $r['full_name'], 'email' => $r['email'], 'emailVerified' => (bool)$r['email_verified'], 'phone' => (string)($r['phone'] ?? ''), 'role' => $r['role'],
@@ -332,12 +404,13 @@ function purge_expired(): void {   // replaces the Node server's hourly timer
 }
 
 /* ---------- one-time tokens (email verification / password reset) ---------- */
-function send_token(int $uid, string $email, string $name, string $purpose): string {   // returns the link (also mailed / logged when mail is available)
+function send_token(int $uid, string $email, string $name, string $purpose): string {   // verification requires SMTP; local password-reset links may be logged
+  if ($purpose === 'verify' && !mail_enabled()) throw new RuntimeException('SMTP is required to send account verification links.');
   run('DELETE FROM tokens WHERE user_id=? AND purpose=?', [$uid, $purpose]);
   $t = rnd();
   run('INSERT INTO tokens(token_hash,user_id,purpose,expires_at) VALUES(?,?,?,?)', [sha($t), $uid, $purpose, ms() + ($purpose === 'verify' ? 24 : 1) * 3600000]);
   $url = base_url() . '/' . ($purpose === 'verify' ? 'verify' : 'login') . '.html#token=' . $t;   // fragment: never sent to servers/referrers
-  if (mail_enabled() || mail_dev_log()) send_mail($email,
+  if (mail_enabled() || ($purpose !== 'verify' && mail_dev_log())) send_mail($email,
     $purpose === 'verify' ? 'Verify your Bella Vista Oasis Spa account' : 'Reset your Bella Vista Oasis Spa password',
     $purpose === 'verify'
       ? "Hello $name,\n\nPlease confirm your email address to finish setting up your account:\n$url\n\nThis link expires in 24 hours. If you did not create an account, you can ignore this message."

@@ -46,7 +46,7 @@ $need_auth = function () use ($user) { if (!$user) fail('An account is required 
 
 /* ---------- auth routes ---------- */
 if ($path === '/auth/me' && $method === 'GET') {
-  out(['authenticated' => (bool)$user, 'user' => public_user($user), 'emailVerification' => mail_enabled(), 'mailConfigured' => mail_enabled() || mail_dev_log()]);
+  out(['authenticated' => (bool)$user, 'user' => public_user($user), 'emailVerification' => email_verification_enabled(), 'mailConfigured' => mail_enabled() || mail_dev_log(), 'turnstile' => turnstile_public_config()]);
 }
 if ($path === '/auth/register' && $method === 'POST') {
   rate_limit('reg', 10, 36e5, $body);
@@ -56,15 +56,18 @@ if ($path === '/auth/register' && $method === 'POST') {
   if (!ok_email($email)) fail('Please enter a valid Gmail address.', 400, ['field' => 'email']);
   $pe = pw_error($pw); if ($pe) fail($pe, 400, ['field' => 'password']);
   if (($body['confirmPassword'] ?? null) !== $pw) fail('Passwords do not match.', 400, ['field' => 'confirmPassword']);
+  require_turnstile($body, 'register');
   $dup = ['error' => 'Email ID already exists. Please log in instead.', 'field' => 'email'];
   if (q1('SELECT 1 AS x FROM users WHERE email=?', [$email])) out($dup, 409);
   $hash = pw_hash($pw);
-  try { run('INSERT INTO users(full_name,email,password_hash,email_verified,role) VALUES(?,?,?,?,?)', [$name, $email, $hash, mail_enabled() ? 0 : 1, 'CUSTOMER']); }   /* everyone registers as CUSTOMER */
+  $verificationEnabled = email_verification_enabled();
+  try { run('INSERT INTO users(full_name,email,password_hash,email_verified,role) VALUES(?,?,?,?,?)', [$name, $email, $hash, $verificationEnabled ? 0 : 1, 'CUSTOMER']); }   /* everyone registers as CUSTOMER */
   catch (PDOException $e) { if ($e->getCode() === '23000') out($dup, 409); throw $e; }
   $id = last_id();
-  if (mail_enabled()) {
-    try { send_token($id, $email, $name, 'verify'); } catch (Throwable $e) { error_log('verification mail error: ' . $e->getMessage()); }
-    out(['ok' => true, 'needsVerification' => true], 201);
+  if ($verificationEnabled) {
+    $verificationSent = true;
+    try { send_token($id, $email, $name, 'verify'); } catch (Throwable $e) { error_log('verification mail error: ' . $e->getMessage()); $verificationSent = false; }
+    out(['ok' => true, 'needsVerification' => true, 'verificationSent' => $verificationSent], 201);
   }
   start_session($id);
   out(['ok' => true, 'user' => ['fullName' => $name, 'email' => $email, 'emailVerified' => true, 'role' => 'CUSTOMER', 'isAdmin' => false]], 201);
@@ -75,6 +78,7 @@ if ($path === '/auth/login' && $method === 'POST') {
   if (!ok_email($email)) out(['error' => 'Please enter a valid Gmail address.', 'field' => 'email'], 400);
   if (!is_string($pw) || $pw === '') out(['error' => 'Please enter your password.', 'field' => 'password'], 400);
   if (mb_strlen($pw) > MAX_PW) out(['error' => 'Incorrect password.', 'field' => 'password'], 401);
+  require_turnstile($body, 'login');
   
   $u = q1('SELECT * FROM users WHERE email=?', [$email]);
   if (!$u) {
@@ -86,6 +90,16 @@ if ($path === '/auth/login' && $method === 'POST') {
     out(['error' => 'Incorrect password', 'field' => 'password', 'code' => 'incorrect_password'], 401);
   }
   if (!(int)$u['active']) fail('This account is inactive. Please contact the spa.', 403);
+  if (!(int)$u['email_verified'] && email_verification_enabled()) {
+    rate_limit('resend', 3, 36e5, $body);
+    $verificationSent = true;
+    try { send_token((int)$u['id'], $u['email'], $u['full_name'], 'verify'); }
+    catch (Throwable $e) { error_log('verification mail error: ' . $e->getMessage()); $verificationSent = false; }
+    fail('Please verify your Gmail address before logging in.', 403, [
+      'code' => 'email_not_verified',
+      'verificationSent' => $verificationSent,
+    ]);
+  }
   $weak = in_array($pw, test_passwords(), true);
   if ($weak && prod()) out(['error' => 'This shared test password is no longer accepted. Use "Forgot password" to choose a new one.'], 403);
   start_session((int)$u['id'], $u['role'] === 'ADMIN');

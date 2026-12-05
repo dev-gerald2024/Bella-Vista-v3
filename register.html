@@ -39,11 +39,15 @@
               </div>
               <div data-pw="password" data-label="Password" data-ac="new-password" data-ph="Enter password here" data-meter></div>
               <div data-pw="confirmPassword" data-label="Confirm password" data-ac="new-password" data-ph="Re-enter password here"></div>
+              <div class="turnstile-box" id="registerCaptcha" hidden>
+                <div id="registerTurnstile"></div>
+                <p class="turnstile-message" role="status" aria-live="polite"></p>
+              </div>
               <button class="btn" type="submit" id="go">Create account</button>
             </form>
             <div id="regDone" hidden class="aok">
-              <b>Check your inbox.</b>
-              We sent a verification link to your Gmail address. Verify it, then log in to make a reservation.
+              <b>Verify your Gmail address.</b>
+              <span id="regDoneMessage">Follow the verification instructions before logging in.</span>
             </div>
             <p class="alinks">
               <span>Already have an account? <a href="login.html" data-to-login>Login here.</a></span>

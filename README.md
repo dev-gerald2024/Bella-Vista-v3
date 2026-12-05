@@ -18,6 +18,44 @@ A PHP and MariaDB spa booking and administration application. The frontend is pl
 
 The provided database seed includes clearly labelled demo therapist placeholders. Replace them with real staff records before using the system operationally. Never use development database credentials or demo records on a public production site.
 
+## Cloudflare Turnstile
+
+Login and account creation display Turnstile when configured. The browser receives only the public site key; PHP verifies each one-use response token with Cloudflare and checks its action. In production, the configured hostname is also checked, and missing keys or verification-service failures block authentication. With no keys set, Turnstile stays disabled for local development.
+
+1. Create a Turnstile widget in Cloudflare and allow the exact hostnames where the site runs.
+2. Add the keys to the ignored local configuration file `php/config.local.php`:
+
+   ```php
+   <?php
+   return [
+       'TURNSTILE_SITE_KEY' => 'your-public-site-key',
+       'TURNSTILE_SECRET_KEY' => 'your-private-secret-key',
+       'TURNSTILE_HOSTNAME' => 'your-site.example',
+   ];
+   ```
+
+For local development, use Cloudflare's [documented test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/) and add `'TURNSTILE_TEST_MODE' => true` to `config.local.php`. Dummy verification responses do not include an action and report a placeholder hostname, so test mode skips those production checks. Test mode is ignored when `PRODUCTION` is enabled. Do not commit real secret keys. With `PRODUCTION` enabled, Turnstile configuration and an exact hostname are mandatory.
+
+## Gmail SMTP and account verification
+
+Registration accepts Gmail addresses only. When SMTP is configured, it sends a one-time verification link and requires verification before login or reservations. Without SMTP, registration works without email verification. SMTP credentials belong in the ignored `php/config.local.php`, never in tracked `php/config.php`.
+
+1. In the Google Account used to send spa email, enable 2-Step Verification and create an [App Password](https://myaccount.google.com/apppasswords). Use the generated App Password, not your normal Google password.
+2. Create the ignored local file `php/config.local.php` with these entries. If it already contains Turnstile settings, add the SMTP entries to the same returned array rather than replacing them:
+
+   ```php
+   <?php
+   return [
+       'SMTP_URL' => 'smtp://yourname%40gmail.com:your-16-character-app-password@smtp.gmail.com:587',
+       'MAIL_FROM' => 'Bella Vista Oasis Spa <yourname@gmail.com>',
+   ];
+   ```
+
+   Replace the placeholders with the sender Gmail address and App Password; remove spaces from the App Password and URL-encode special characters. Gmail sends over authenticated TLS on port 587.
+3. Restart Apache and create an account with an address you can access. Open the link delivered to that Gmail inbox to verify the account; the user can log in only after verification.
+
+Without SMTP, users can register and log in without email verification, and no verification email is sent. The separate local password-reset flow may use `data/mail.log`. Configure working SMTP to require verification emails. If delivery fails, fixing SMTP and attempting to log in again requests a fresh link.
+
 ## Booking and resource rules
 
 ### Payments and overdue bookings
@@ -50,7 +88,8 @@ Bookings that remain unpaid at their scheduled start are cancelled, marked overd
 From the project directory:
 
 ```powershell
-& 'C:\xampp\php\php.exe' -l 'php\rooms.php'
-node --check 'js\admin.js'
+& 'C:\xampp\php\php.exe' -l 'php\lib.php'
+& 'C:\xampp\php\php.exe' -l 'api\index.php'
+node --check 'js\auth.js'
 git diff --check
 ```
